@@ -85,3 +85,43 @@ def test_parse_td1_lenient_fields_present() -> None:
     assert "checks_lenient" in result
     assert "checks_score" in result
     assert "checks_detail" in result
+
+
+def test_tolerant_check_insertion_error_not_corrected() -> None:
+    # Deletion-based correction was implemented then reverted: mod-10 checksums
+    # validate ~1/10 of random strings per position, so single-deletion
+    # neighbourhoods pass noise more often than not — evidence worthless.
+    # Insertion noise must be fixed at the source (better capture), not here.
+    from app.engines.providers.mrz import check_digit, tolerant_check
+
+    field = "A0510762<"
+    digit = check_digit(field)
+    noisy = "9" + field
+    assert tolerant_check(noisy, digit) == "fail"
+
+
+def test_alpha_field_repairs_country_codes() -> None:
+    from app.engines.providers.mrz import alpha_field
+
+    # Production case: COG read as C0G / OGM by OCR digit-letter confusion.
+    assert alpha_field("C0G") == "COG"
+    assert alpha_field("0GM") == "OGM".replace("0", "O")
+    assert alpha_field("COG") == "COG"  # clean input untouched
+
+
+def test_clean_name_strips_ocr_garbage() -> None:
+    from app.engines.providers.mrz import clean_name
+
+    # Production case: trailing filler artefacts read as « ECECEEEC » noise —
+    # letters are kept (they are alpha); digits and symbols are dropped.
+    assert clean_name("JERRY YANNICK 123<<<") == "JERRY YANNICK"
+    assert clean_name("MOUYOUKANI") == "MOUYOUKANI"
+    assert clean_name("  JEAN   MARIE  ") == "JEAN MARIE"
+
+
+def test_parse_td3_alpha_fields_normalised() -> None:
+    line1, line2 = _td3_lines()
+    result = parse_td3(line1, line2)
+    # parsed country/nationality fields carry only alpha characters
+    assert result["issuing_country"].isalpha()
+    assert result["nationality"].isalpha()

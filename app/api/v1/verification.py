@@ -94,10 +94,26 @@ def _require_image(data: bytes, provider_name: str, field: str) -> None:
         )
 
 
+def _reasons(session: KycSession) -> dict[str, str]:
+    """Per-step failure/retry reason codes, distilled from internal check data
+    (``retry_reason`` for document verification, ``reason`` for face match)."""
+    out: dict[str, str] = {}
+    for step, data in (session.internal or {}).items():
+        if not isinstance(data, dict):
+            continue
+        reason = data.get("retry_reason") or data.get("reason")
+        if reason:
+            out[step] = str(reason)
+    return out
+
+
 def _step_result(db: DbSession, session: KycSession) -> StepResultResponse:
     db.refresh(session)
     return StepResultResponse(
-        session_id=session.id, status=str(session.status), checks=session.checks
+        session_id=session.id,
+        status=str(session.status),
+        checks=session.checks,
+        reasons=_reasons(session),
     )
 
 
@@ -129,6 +145,7 @@ def context(session: VerificationSession, db: DbSession) -> SessionContextRespon
         steps=[str(step) for step in policy.steps],
         accepted_documents=[str(doc) for doc in policy.accepted_documents],
         checks=session.checks,
+        reasons=_reasons(session),
         branding=tenant.branding if tenant else {},
         consent={
             "required": policy.requires_consent,

@@ -250,9 +250,35 @@ const STATUS_LABELS = {
   RETRY: "A reprendre", PENDING: "En attente", SKIPPED: "Ignore",
 };
 
+// Raison machine -> explication actionnable. Le statut seul (« non valide »)
+// laissait l'utilisateur sans aucune piste : document expiré, photo de biais,
+// reflets… il ne pouvait pas corriger ce qu'il ne comprenait pas.
+const REASON_MESSAGES = {
+  EXPIRED: "Ce document est expire — la verification exige un document en cours de validite.",
+  UNREADABLE: "La photo n'etait pas lisible. Photographiez le document bien a plat et bien droit, sans reflets ni doigts.",
+  AUTHENTICITY_LOW: "La lecture du document est irreguliere. Reprenez la photo bien droit, de pres, sans reflets.",
+  AUTHENTICITY_FAILED: "Le document n'a pas pu etre authentifie.",
+  LOW_CONFIDENCE: "Lecture incertaine — reprenez la photo en vous rapprochant, sans reflets.",
+  UNCERTAIN: "Le document necessite une verification complementaire.",
+  NO_FACE_IN_DOCUMENT: "Le portrait n'est pas detecte — photographiez la page photo du document bien droit et bien eclairee.",
+  NO_FACE_IN_SELFIE: "Aucun visage detecte — recentrez-vous face a la camera, dans un endroit eclaire.",
+  NO_FACE: "Aucun visage detecte — recentrez la capture.",
+  NO_DOCUMENT: "Photographiez d'abord le document avant le selfie.",
+};
+let currentReasons = {};
+
+function reasonMessage(step) {
+  const code = currentReasons[step];
+  return code ? (REASON_MESSAGES[code] || null) : null;
+}
+
 function renderChecks(checks, status) {
   $("checks").innerHTML = Object.entries(checks)
-    .map(([name, value]) => `<li><span>${CHECK_LABELS[name] || name}</span><span class="${value}">${STATUS_LABELS[value] || value}</span></li>`)
+    .map(([name, value]) => {
+      const why = (value === "FAILED" || value === "RETRY") ? reasonMessage(name) : null;
+      const detail = why ? `<div style="grid-column:1/-1;font-size:12px;color:#8a5300;margin-top:2px">${why}</div>` : "";
+      return `<li style="flex-wrap:wrap"><span>${CHECK_LABELS[name] || name}</span><span class="${value}">${STATUS_LABELS[value] || value}</span>${detail}</li>`;
+    })
     .join("");
   $("status").textContent = status;
   $("status").className = status;
@@ -326,6 +352,12 @@ function refreshVisibility(checks, status) {
 }
 
 function update(state) {
+  currentReasons = state.reasons || {};
+  // Le hint de reprise suit la raison precise quand elle est connue.
+  const docWhy = reasonMessage("DOCUMENT_VERIFICATION");
+  if (docWhy) $("document-retry").textContent = docWhy;
+  const selfieWhy = reasonMessage("FACE_MATCH") || reasonMessage("LIVENESS");
+  if (selfieWhy) $("selfie-retry").textContent = selfieWhy;
   renderChecks(state.checks, state.status);
   refreshVisibility(state.checks, state.status);
 }

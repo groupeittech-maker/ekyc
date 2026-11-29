@@ -139,7 +139,11 @@ def process_selfie(db: Session, session: KycSession, selfie: bytes) -> dict[str,
         session,
         Step.FACE_MATCH,
         match_status,
-        internal={"score": match.score, "provider": match.provider},
+        internal={
+            "score": match.score,
+            "provider": match.provider,
+            **({"reason": match.details["reason"]} if match.details.get("reason") else {}),
+        },
     )
     results[str(Step.FACE_MATCH)] = match_status
     return results

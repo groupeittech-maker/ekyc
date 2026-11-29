@@ -114,6 +114,8 @@ class SessionContextResponse(BaseModel):
     steps: list[str]
     accepted_documents: list[str]
     checks: dict[str, str]
+    # Machine-readable failure/retry reason per step (cf. StepResultResponse).
+    reasons: dict[str, str] = {}
     branding: dict[str, Any]
     consent: dict[str, Any] = Field(default_factory=dict)
     # Masked tenant-declared OTP destination, when the session binds one.
@@ -160,6 +162,10 @@ class StepResultResponse(BaseModel):
     session_id: str
     status: str
     checks: dict[str, str]
+    # Machine-readable failure/retry reason per step (EXPIRED, UNREADABLE,
+    # NO_FACE_IN_DOCUMENT…) — lets clients explain WHAT to fix instead of
+    # a generic « non valide » that leaves users guessing.
+    reasons: dict[str, str] = {}
 
 
 class ConsentResponse(StepResultResponse):

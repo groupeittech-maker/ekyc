@@ -163,6 +163,29 @@ class _CvEngine:
         recognizer = self.recognizer()
         return float(recognizer.match(feat_a, feat_b, self.cv2.FaceRecognizerSF_FR_COSINE))
 
+    def detect_faces_any_orientation(self, image):
+        """Detect faces, retrying on rotated frames when upright finds none.
+
+        Users photograph landscape documents (passports) in portrait and
+        vice-versa — YuNet only sees upright faces, so a sideways capture
+        reads as NO_FACE even though a perfectly usable portrait is present.
+        Returns ``(frame, faces)``: the frame in which detection succeeded
+        (possibly a rotated copy) and faces valid in that frame's coordinates.
+        """
+        faces = self.detect_faces(image)
+        if len(faces) > 0:
+            return image, faces
+        for code in (
+            self.cv2.ROTATE_90_CLOCKWISE,
+            self.cv2.ROTATE_90_COUNTERCLOCKWISE,
+            self.cv2.ROTATE_180,
+        ):
+            rotated = self.cv2.rotate(image, code)
+            faces = self.detect_faces(rotated)
+            if len(faces) > 0:
+                return rotated, faces
+        return image, []
+
 
 class InHouseFaceProvider(FaceProvider):
     name = "inhouse"
@@ -231,8 +254,8 @@ class InHouseFaceProvider(FaceProvider):
         selfie_img = engine.decode(selfie)
         doc_img = engine.decode(document_image)
 
-        selfie_faces = engine.detect_faces(selfie_img)
-        doc_faces = engine.detect_faces(doc_img)
+        selfie_img, selfie_faces = engine.detect_faces_any_orientation(selfie_img)
+        doc_img, doc_faces = engine.detect_faces_any_orientation(doc_img)
         if len(selfie_faces) == 0 or len(doc_faces) == 0:
             reason = "NO_FACE_IN_SELFIE" if len(selfie_faces) == 0 else "NO_FACE_IN_DOCUMENT"
             return FaceResult(score=0.0, provider=self.name, details={"reason": reason})
@@ -284,41 +307,65 @@ class InHouseOcrProvider(OcrProvider):
 
         engine = _CvEngine.instance()
         img = engine.decode(image)
-        gray = engine.cv2.cvtColor(img, engine.cv2.COLOR_BGR2GRAY)
-        binary, enhanced = self._preprocess_for_mrz(gray)
 
         # Constrain Tesseract to the MRZ character set and line layout.
         whitelist = "-c tessedit_char_whitelist=" "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<"
-        # Laminated-card glare and phone-camera compression defeat any single
-        # preprocessing — a genuine document was wrongly declared unreadable.
-        # Try several (variant, layout) combinations and keep the first MRZ.
-        variants = [binary, enhanced]
-        try:
-            # Adaptive threshold copes with uneven lighting/shadows where
-            # Otsu's global level fails; inverted captures white-on-dark reads.
-            adaptive = engine.cv2.adaptiveThreshold(
-                enhanced, 255, engine.cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
-                engine.cv2.THRESH_BINARY, 31, 10,
-            )
-            variants.append(adaptive)
-        except Exception:
-            pass
-        variants.append(gray)
+
+        def _attempt(gray) -> tuple[object, list[str]]:
+            binary, enhanced = self._preprocess_for_mrz(gray)
+            # Laminated-card glare and phone-camera compression defeat any single
+            # preprocessing — a genuine document was wrongly declared unreadable.
+            # Try several (variant, layout) combinations and keep the first MRZ.
+            variants = [binary, enhanced]
+            try:
+                # Adaptive threshold copes with uneven lighting/shadows where
+                # Otsu's global level fails; inverted captures white-on-dark reads.
+                adaptive = engine.cv2.adaptiveThreshold(
+                    enhanced, 255, engine.cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                    engine.cv2.THRESH_BINARY, 31, 10,
+                )
+                variants.append(adaptive)
+            except Exception:
+                pass
+            variants.append(gray)
+
+            texts: list[str] = []
+            for variant in variants:
+                for psm in (6, 4):
+                    config = f"--psm {psm} {whitelist}"
+                    try:
+                        text = pytesseract.image_to_string(
+                            Image.fromarray(variant), config=config
+                        )
+                    except Exception:
+                        continue
+                    texts.append(text)
+                    mrz = find_mrz(text)
+                    if mrz:
+                        return mrz, texts
+            return None, texts
 
         texts: list[str] = []
-        for variant in variants:
-            for psm in (6, 4):
-                config = f"--psm {psm} {whitelist}"
-                try:
-                    text = pytesseract.image_to_string(
-                        Image.fromarray(variant), config=config
-                    )
-                except Exception:
-                    continue
-                texts.append(text)
-                mrz = find_mrz(text)
-                if mrz:
-                    return mrz, "\n".join(t for t in texts if t)
+        gray = engine.cv2.cvtColor(img, engine.cv2.COLOR_BGR2GRAY)
+        mrz, texts = _attempt(gray)
+        if mrz:
+            return mrz, "\n".join(t for t in texts if t)
+
+        # Documents are often photographed sideways (landscape passport in a
+        # portrait frame): MRZ lines run vertically and Tesseract never reads
+        # them. Only retry rotations when the upright pass found nothing —
+        # the extra cost is confined to the failure path.
+        for code in (
+            engine.cv2.ROTATE_90_CLOCKWISE,
+            engine.cv2.ROTATE_90_COUNTERCLOCKWISE,
+            engine.cv2.ROTATE_180,
+        ):
+            rotated_gray = engine.cv2.rotate(gray, code)
+            mrz, more_texts = _attempt(rotated_gray)
+            texts.extend(more_texts)
+            if mrz:
+                return mrz, "\n".join(t for t in texts if t)
+
         # Last resort: original image, unconstrained layout.
         text = pytesseract.image_to_string(Image.open(io.BytesIO(image)))
         texts.append(text)
@@ -435,7 +482,7 @@ class InHouseOcrProvider(OcrProvider):
         engine = _CvEngine.instance()
         img, _ = self._preprocess(image)
         sharpness = engine.sharpness(img)
-        faces = engine.detect_faces(img)
+        _, faces = engine.detect_faces_any_orientation(img)
         mrz_found = bool(ocr.fields) and ocr.fields.get("mrz_side", -1) >= 0
         mrz_ok = bool(ocr.fields.get("checks_passed"))
         ela = self._ela_signals(image)

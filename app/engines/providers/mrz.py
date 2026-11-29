@@ -73,7 +73,31 @@ def tolerant_check(field: str, digit: str) -> str:
         for replacement in _OCR_CONFUSABLES.get(char, ""):
             if check_digit(field[:index] + replacement + field[index + 1 :]) == digit:
                 return "corrected"
+    # Insertion corrections (dropping a character) were considered and
+    # rejected: with ~len(field) candidates each validating a mod-10 checksum
+    # at probability 1/10, random noise « corrects » more often than not —
+    # the check would certify nothing.
     return "fail"
+
+
+# Positions alpha des champs pays/noms : l'OCR lit souvent des chiffres à la
+# place des lettres homographes (C0G pour COG). La conversion inverse est sans
+# danger — ces champs sont alphabétiques par construction ICAO 9303.
+_DIGIT_TO_ALPHA: dict[str, str] = {
+    "0": "O", "1": "I", "5": "S", "8": "B", "2": "Z", "6": "G", "4": "A",
+}
+
+
+def alpha_field(value: str) -> str:
+    """Normalise an ICAO alpha field: digits become their alpha lookalikes."""
+    return "".join(_DIGIT_TO_ALPHA.get(char, char) for char in value)
+
+
+def clean_name(value: str) -> str:
+    """Drop OCR garbage from a name field — letters, spaces, hyphens only,
+    collapse whitespace noise left by filler artefacts."""
+    cleaned = "".join(char for char in value if char.isalpha() or char in " -")
+    return " ".join(cleaned.split())
 
 
 def _parse_date(value: str, pivot: int = 30) -> str | None:
@@ -130,11 +154,11 @@ def _fields(
 ) -> dict[str, Any]:
     return {
         "mrz_format": mrz_format,
-        "issuing_country": issuing_country,
-        "last_name": last_name,
-        "first_name": first_name,
+        "issuing_country": alpha_field(issuing_country),
+        "last_name": clean_name(last_name),
+        "first_name": clean_name(first_name),
         "document_number": document_number,
-        "nationality": nationality,
+        "nationality": alpha_field(nationality),
         "date_of_birth": date_of_birth,
         "sex": sex,
         "expiry_date": expiry_date,
