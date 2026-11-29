@@ -16,6 +16,19 @@ if ! command -v docker >/dev/null 2>&1; then
 fi
 docker --version
 
+echo "== 1b. Secrets guard =="
+# Persistent secrets (KEK, jwt, postgres password) are woven into stored data
+# and must never rotate silently — refuse to deploy on drift.
+if [ -x deploy/vps/guard-env.sh ] || [ -f deploy/vps/guard-env.sh ]; then
+    if ! bash deploy/vps/guard-env.sh check; then
+        echo "DEPLOIEMENT BLOQUE: secrets incoherents (voir ci-dessus)." >&2
+        echo "Corriger .env ou assumer la rotation, puis relancer." >&2
+        exit 1
+    fi
+    # bless the current state if no reference exists yet (first guarded run)
+    [ -f .guard/critical.sha256 ] || bash deploy/vps/guard-env.sh backup
+fi
+
 echo "== 2. Build & start stack =="
 docker compose -p ekyc \
     -f docker-compose.yml -f docker-compose.prod.yml \
