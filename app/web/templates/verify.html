@@ -104,7 +104,9 @@
       <input type="file" id="document-file" accept="image/*" />
     </details>
     <div id="document-verso-block" hidden>
-      <label for="document-verso-file">Verso du document (carte d'identite)</label>
+      <p class="step-desc" style="font-weight:600">Verso du document</p>
+      <img class="preview" id="verso-preview" hidden alt="Apercu du verso" />
+      <label for="document-verso-file">Ou choisir la photo du verso</label>
       <input type="file" id="document-verso-file" accept="image/*" capture="environment" />
     </div>
     <div class="tip" id="document-processing" hidden>Analyse du document en cours, quelques secondes…</div>
@@ -221,6 +223,7 @@ let consentPolicyVersion = "v1";
 let returnUrl = null;
 let capturedSelfie = null;
 let capturedDocument = null;
+let capturedVerso = null;
 
 const TERMINAL = {
   VERIFIED: "Votre identite est verifiee. Vous pouvez revenir a l'application.",
@@ -442,8 +445,15 @@ async function bootstrap() {
   consentPolicyVersion = context.consent_policy_version || "v1";
   $("donate-row").hidden = !(context.consent && context.consent.donate_offered);
   $("flow-label").textContent = context.flow_label;
+  const DOC_LABELS = {
+    PASSPORT: "Passeport",
+    NATIONAL_ID: "Carte nationale d'identite",
+    NIU: "NIU — carte contribuable",
+    RESIDENCE_PERMIT: "Titre de sejour",
+    DRIVING_LICENSE: "Permis de conduire",
+  };
   $("document-type").innerHTML = context.accepted_documents
-    .map((doc) => `<option value="${doc}">${doc}</option>`).join("");
+    .map((doc) => `<option value="${doc}">${DOC_LABELS[doc] || doc}</option>`).join("");
   if (context.otp_destination) {
     $("otp-destination").value = context.otp_destination;
     $("otp-destination").readOnly = true;
@@ -456,9 +466,28 @@ async function bootstrap() {
   toggleVersoInput();
 }
 
+// Cartes (CNI, NIU…) : capture recto PUIS verso — la MRZ TD1 est au dos et
+// les cartes sans MRZ donnent quand meme des signaux sur les deux faces.
+function isCardType() {
+  return $("document-type").value !== "PASSPORT";
+}
+
 function toggleVersoInput() {
-  const type = $("document-type").value;
-  $("document-verso-block").hidden = type === "PASSPORT";
+  $("document-verso-block").hidden = !isCardType();
+  updateCameraLabel();
+}
+
+function updateCameraLabel() {
+  const button = $("document-camera");
+  if (!isCardType()) {
+    button.textContent = "📷 Prendre une photo du document";
+  } else if (!capturedDocument) {
+    button.textContent = "📷 Prendre le recto";
+  } else if (!capturedVerso) {
+    button.textContent = "📷 Prendre le verso";
+  } else {
+    button.textContent = "📷 Reprendre le recto";
+  }
 }
 
 // --- Camera capture --------------------------------------------------------
@@ -558,13 +587,29 @@ bind("document-camera", async () => {
 });
 
 bind("document-shoot", async () => {
-  capturedDocument = await captureFrame($("document-video"));
+  // Flux sequentiel pour les cartes : le bouton camera capture le prochain
+  // cote manquant (recto puis verso), ou recommence au recto si tout est pris.
+  const frame = await captureFrame($("document-video"));
   stopStream(documentStream);
   documentStream = null;
   $("document-video").hidden = true;
   $("document-shoot").hidden = true;
-  $("document-preview").src = URL.createObjectURL(capturedDocument);
-  $("document-preview").hidden = false;
+  const side = isCardType() && capturedDocument && !capturedVerso ? "verso" : "recto";
+  if (side === "verso") {
+    capturedVerso = frame;
+    $("verso-preview").src = URL.createObjectURL(frame);
+    $("verso-preview").hidden = false;
+  } else {
+    capturedDocument = frame;
+    if (isCardType()) {
+      // Reprise complete : le verso repart a zero avec le nouveau recto.
+      capturedVerso = null;
+      $("verso-preview").hidden = true;
+    }
+    $("document-preview").src = URL.createObjectURL(frame);
+    $("document-preview").hidden = false;
+  }
+  updateCameraLabel();
   showError("");
 });
 // ---------------------------------------------------------------------------
@@ -583,12 +628,18 @@ bind("consent-submit", async () => {
 
 bind("document-submit", async () => {
   const input = $("document-file");
-  if (!capturedDocument && !input.files.length) throw new Error("Photographiez ou choisissez le document d'abord");
+  const verso = $("document-verso-file");
+  const hasRecto = capturedDocument || input.files.length;
+  const hasVerso = capturedVerso || verso.files.length;
+  if (!hasRecto) throw new Error("Photographiez ou choisissez le document d'abord");
+  if (isCardType() && !hasVerso) {
+    throw new Error("Le verso est necessaire pour une carte — prenez le recto puis le verso");
+  }
   const form = new FormData();
   form.append("document_type", $("document-type").value);
   form.append("file", capturedDocument || input.files[0]);
-  const verso = $("document-verso-file");
-  if (verso.files.length) form.append("file_verso", verso.files[0]);
+  if (capturedVerso) form.append("file_verso", capturedVerso, "verso.jpg");
+  else if (verso.files.length) form.append("file_verso", verso.files[0]);
   stopStream(documentStream);
   documentStream = null;
   const result = await call("/document", { method: "POST", body: form });

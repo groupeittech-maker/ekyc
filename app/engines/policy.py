@@ -33,7 +33,10 @@ class FlowPolicy:
 TRAVEL_INSURANCE = FlowPolicy(
     name="TRAVEL_INSURANCE",
     label="Souscription assurance voyage",
-    accepted_documents=(DocumentType.PASSPORT,),
+    # Cards (national ID, NIU) are captured recto-verso: the TD1 MRZ of card
+    # formats lives on the back, and non-MRZ cards still yield authenticity
+    # evidence on both faces.
+    accepted_documents=(DocumentType.PASSPORT, DocumentType.NATIONAL_ID, DocumentType.NIU),
     steps=(
         Step.DOCUMENT,
         Step.OCR,

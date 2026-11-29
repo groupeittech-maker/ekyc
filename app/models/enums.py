@@ -57,6 +57,10 @@ class DocumentType(StrEnum):
     NATIONAL_ID = "NATIONAL_ID"
     RESIDENCE_PERMIT = "RESIDENCE_PERMIT"
     DRIVING_LICENSE = "DRIVING_LICENSE"
+    # Numéro d'identification unique (carte/contribuable d'Afrique centrale et
+    # de l'Ouest) — document sans zone MRZ, vérifié par signaux d'authenticité
+    # et portrait.
+    NIU = "NIU"
 
 
 class ArtifactKind(StrEnum):
