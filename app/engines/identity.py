@@ -91,8 +91,12 @@ def _classify(
         # Nothing readable at all — almost always a capture-quality problem.
         return (CheckStatus.RETRY if can_retry else CheckStatus.REVIEW), "UNREADABLE"
     if expired:
-        # Definitive: no recapture will change the expiry date.
-        return CheckStatus.FAILED, "EXPIRED"
+        # No recapture will change THIS document's expiry date — but the user
+        # may simply hold another, valid document. Recapture stays open within
+        # the attempt budget, exactly like any other failure; the reason is
+        # surfaced so the user understands what is wrong instead of hitting
+        # a dead « non valide » wall.
+        return (CheckStatus.RETRY if can_retry else CheckStatus.FAILED), "EXPIRED"
     if not authenticity.authentic:
         # Check-digit failure / weak authenticity may still be OCR noise:
         # allow recapture first, then let the policy decide (reject or review).

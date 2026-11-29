@@ -156,6 +156,7 @@
 
   <section id="status-card">
     <h2>Etat de la verification</h2>
+    <div class="retry-hint" id="guidance" hidden></div>
     <ul class="checks" id="checks"></ul>
     <p class="status">Statut : <span id="status">-</span></p>
     <p class="muted">Aucun document biometrique n'est transmis au commercant.</p>
@@ -272,6 +273,43 @@ function reasonMessage(step) {
   return code ? (REASON_MESSAGES[code] || null) : null;
 }
 
+// Statuts techniques -> libelles humains. « IN_PROGRESS » seul ne disait ni
+// ce qui se passait, ni ce qu'il fallait faire — une impasse pour l'utilisateur.
+const SESSION_LABELS = {
+  IN_PROGRESS: "En cours — action requise",
+  CREATED: "En cours — action requise",
+  VERIFIED: "Verifiee",
+  REJECTED: "Non aboutie",
+  REVIEW: "En revue manuelle",
+  EXPIRED: "Session expiree",
+};
+
+function guidanceText(checks, status) {
+  // Conduite a tenir, deduite de l'etat exact — l'utilisateur ne doit jamais
+  // se demander « qu'est-ce que je fais maintenant ? ».
+  if (TERMINAL[status]) return null; // l'ecran final prend le relais
+  const doc = checks.DOCUMENT_VERIFICATION, live = checks.LIVENESS, match = checks.FACE_MATCH;
+  if (doc === "FAILED") {
+    const why = reasonMessage("DOCUMENT_VERIFICATION");
+    return (why ? why + " " : "")
+      + "Cette verification ne peut plus continuer. Retournez a l'application pour demarrer une nouvelle verification.";
+  }
+  if (doc === "RETRY") {
+    return (reasonMessage("DOCUMENT_VERIFICATION") || "La photo du document n'a pas ete retenue.")
+      + " Reprenez la photo ci-dessus — vous pouvez presenter un autre document si besoin.";
+  }
+  if (live === "FAILED" || match === "FAILED") {
+    return "Cette verification ne peut plus continuer. Retournez a l'application pour demarrer une nouvelle verification.";
+  }
+  if (live === "RETRY" || match === "RETRY") {
+    return (reasonMessage("FACE_MATCH") || reasonMessage("LIVENESS") || "Le selfie n'a pas ete retenu.")
+      + " Reprenez le selfie ci-dessus.";
+  }
+  if (doc === "PENDING") return "Analyse du document en cours — quelques secondes.";
+  if (live === "PENDING" || match === "PENDING") return "Analyse du selfie en cours — quelques secondes.";
+  return "Completez les etapes proposees ci-dessus pour terminer la verification.";
+}
+
 function renderChecks(checks, status) {
   $("checks").innerHTML = Object.entries(checks)
     .map(([name, value]) => {
@@ -280,7 +318,7 @@ function renderChecks(checks, status) {
       return `<li style="flex-wrap:wrap"><span>${CHECK_LABELS[name] || name}</span><span class="${value}">${STATUS_LABELS[value] || value}</span>${detail}</li>`;
     })
     .join("");
-  $("status").textContent = status;
+  $("status").textContent = SESSION_LABELS[status] || status;
   $("status").className = status;
 }
 
@@ -360,6 +398,9 @@ function update(state) {
   if (selfieWhy) $("selfie-retry").textContent = selfieWhy;
   renderChecks(state.checks, state.status);
   refreshVisibility(state.checks, state.status);
+  const guide = guidanceText(state.checks, state.status);
+  $("guidance").hidden = !guide;
+  if (guide) $("guidance").textContent = guide;
 }
 
 // En production, OCR et biometrie tournent sur des workers Celery : le POST
