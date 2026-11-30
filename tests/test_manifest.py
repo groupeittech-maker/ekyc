@@ -95,8 +95,10 @@ def test_apply_overlay_whitelist_only(env, monkeypatch):
             "EKYC_OTP_PROVIDER": "stub",
         }
     )
-    assert applied == {"risk_accept_threshold": "82"}
-    assert runtime_config.get("risk_accept_threshold") == "82"
+    # Numbers sent as strings are cast to the setting's type — a str
+    # threshold made every risk decision crash ("float < str").
+    assert applied == {"risk_accept_threshold": 82.0}
+    assert runtime_config.get("risk_accept_threshold") == 82.0
     # Non-whitelisted keys fall back to the env setting unchanged —
     # and never land in the overrides file.
     from app.core.config import settings as _s
@@ -112,3 +114,17 @@ def test_state_records_applied_version(env, tmp_path):
     state = tmp_path / "manifest_state.json"
     state.write_text(json.dumps({"version": "0.2.0"}))
     assert mf._load_state()["version"] == "0.2.0"
+
+
+def test_legacy_string_override_is_cast_or_ignored(env):
+    """Overrides written before casting existed ("82" as a string) must still
+    compare as numbers; an unparsable value falls back to the env setting."""
+    from app.core.config import settings as _s
+
+    (env / "overrides.json").write_text(
+        json.dumps({"risk_accept_threshold": "82", "liveness_threshold": "abc"})
+    )
+    runtime_config._cache_mtime = -1.0
+
+    assert runtime_config.get("risk_accept_threshold") == 82.0
+    assert runtime_config.get("liveness_threshold") == _s.liveness_threshold

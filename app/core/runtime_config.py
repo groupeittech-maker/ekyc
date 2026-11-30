@@ -51,11 +51,25 @@ def _load() -> dict:
     return _cache
 
 
+def _coerce(name: str, value):
+    """Cast an override to the type of its setting — manifests may carry
+    numbers as strings ("82"), which would break threshold comparisons.
+    Returns None when the value cannot be cast."""
+    default = getattr(settings, name)
+    try:
+        return type(default)(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def get(name: str):
     """Return the manifest-applied value for ``name``, else the env setting."""
     overrides = _load()
     if name in overrides:
-        return overrides[name]
+        value = _coerce(name, overrides[name])
+        if value is not None:
+            return value
+        logger.warning("override %s=%r invalid — using env setting", name, overrides[name])
     return getattr(settings, name)
 
 
@@ -67,8 +81,8 @@ def apply_overlay(overlay: dict) -> dict:
     ignored: list[str] = []
     for raw_key, value in overlay.items():
         key = raw_key.removeprefix("EKYC_").lower()
-        if key in _OVERRIDABLE:
-            applied[key] = value
+        if key in _OVERRIDABLE and _coerce(key, value) is not None:
+            applied[key] = _coerce(key, value)
         else:
             ignored.append(raw_key)
     if ignored:
