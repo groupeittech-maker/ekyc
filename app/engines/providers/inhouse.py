@@ -219,6 +219,14 @@ class InHouseFaceProvider(FaceProvider):
         best_face, area = engine.largest_face(image, faces)
         h, w = image.shape[:2]
         face_ratio = area / float(w * h)
+        face_extent = max(float(best_face[2]) / w, float(best_face[3]) / h)
+        if face_extent >= settings.liveness_max_face_extent:
+            # Too close: a quality retake, not a spoof verdict.
+            return FaceResult(
+                score=0.0,
+                provider=self.name,
+                details={"reason": "FACE_TOO_CLOSE", "face_extent": round(face_extent, 4)},
+            )
         sharpness = engine.sharpness(image)
         saturation = engine.saturation_std(image)
         heuristic = liveness_score(sharpness, face_ratio, saturation)

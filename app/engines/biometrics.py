@@ -86,7 +86,11 @@ def process_selfie(db: Session, session: KycSession, selfie: bytes) -> dict[str,
             session,
             Step.LIVENESS,
             liveness_status,
-            internal={"score": liveness.score, "provider": liveness.provider},
+            internal={
+                "score": liveness.score,
+                "provider": liveness.provider,
+                **({"reason": liveness.details["reason"]} if liveness.details.get("reason") else {}),
+            },
         )
         results[str(Step.LIVENESS)] = liveness_status
 

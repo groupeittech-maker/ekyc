@@ -39,6 +39,16 @@
     button.secondary { background: #eef1f4; color: var(--ink); font-weight: 600; }
     video, canvas { width: 100%; border-radius: 10px; background: #000; margin-bottom: 12px; }
     canvas { display: none; }
+    /* Ovale de cadrage : visage entier dedans, a bout de bras — un visage
+       trop proche deborde du cadre et fait echouer la preuve de vie. */
+    .selfie-frame { position: relative; }
+    .selfie-frame video { display: block; }
+    .selfie-frame::after { content: ""; position: absolute; left: 50%; top: 46%; width: 52%; aspect-ratio: 3 / 4;
+      transform: translate(-50%, -50%); border: 3px dashed rgba(255,255,255,.85); border-radius: 50%;
+      box-shadow: 0 0 0 9999px rgba(0,0,0,.28); pointer-events: none; }
+    .selfie-frame { overflow: hidden; border-radius: 10px; margin-bottom: 12px; }
+    .selfie-frame video { margin-bottom: 0; }
+    .selfie-frame:has(video[hidden]) { display: none; }
     img.preview { width: 100%; border-radius: 10px; margin-bottom: 12px; border: 2px solid var(--brand); }
     img.qr { display: block; margin: 10px auto; max-width: 200px; }
     details { margin-bottom: 12px; }
@@ -115,10 +125,10 @@
 
   <section id="step-selfie" hidden>
     <h2>Selfie et preuve de vie</h2>
-    <p class="step-desc">Regardez la camera, visage bien eclaire, sans lunettes de soleil ni couvre-chef.</p>
+    <p class="step-desc">Tenez le telephone a bout de bras et placez tout votre visage dans l'ovale, bien eclaire, sans lunettes de soleil ni couvre-chef.</p>
     <div class="retry-hint" id="selfie-retry" hidden>La capture n'a pas ete retenue. Recentrez votre visage, dans un endroit eclaire.</div>
     <button class="secondary" id="selfie-camera">📷 Prendre le selfie</button>
-    <video id="selfie-video" hidden playsinline></video>
+    <div class="selfie-frame"><video id="selfie-video" hidden playsinline></video></div>
     <button id="selfie-shoot" hidden>Capturer</button>
     <img class="preview" id="selfie-preview" hidden alt="Apercu du selfie" />
     <canvas id="selfie-canvas"></canvas>
@@ -267,6 +277,7 @@ const REASON_MESSAGES = {
   NO_FACE_IN_DOCUMENT: "Le portrait n'est pas detecte — photographiez la page photo du document bien droit et bien eclairee.",
   NO_FACE_IN_SELFIE: "Aucun visage detecte — recentrez-vous face a la camera, dans un endroit eclaire.",
   NO_FACE: "Aucun visage detecte — recentrez la capture.",
+  FACE_TOO_CLOSE: "Votre visage est trop pres de la camera — tenez le telephone a bout de bras, visage entier dans l'ovale.",
   NO_DOCUMENT: "Photographiez d'abord le document avant le selfie.",
 };
 let currentReasons = {};

@@ -121,6 +121,11 @@ class Settings(BaseSettings):
     # Passive liveness heuristics.
     liveness_min_sharpness: float = 60.0
     liveness_min_face_ratio: float = 0.06
+    # Face wider/taller than this fraction of the frame = held too close:
+    # the 1.5x anti-spoof crop then overflows the image and MiniFAS scores
+    # genuine users as spoof (field data: every such capture was rejected).
+    # Ask for a retake at arm's length instead of running anti-spoof.
+    liveness_max_face_extent: float = 0.80
 
     signing_backend: str = "local"  # local | (kms/hsm: implement Signer interface)
     signing_key_path: str = "./var/keys/signing_key.pem"

@@ -57,3 +57,54 @@ def test_inhouse_liveness_runs_and_reports_no_face_on_blank() -> None:
     assert result.provider == "inhouse"
     assert result.score == 0.0
     assert result.details["reason"] == "NO_FACE"
+
+
+def test_liveness_face_too_close_is_a_retake_not_spoof(monkeypatch) -> None:
+    np = pytest.importorskip("numpy")
+    from app.engines.providers import inhouse
+
+    class _FakeEngine:
+        def decode(self, data):
+            return np.zeros((1280, 720, 3), np.uint8)
+
+        def detect_faces(self, image):
+            # Face spanning 90 % of the frame width: phone held too close.
+            return [np.array([36, 200, 648, 800, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.99], np.float32)]
+
+        def largest_face(self, image, faces):
+            return faces[0], float(faces[0][2] * faces[0][3])
+
+    monkeypatch.setattr(inhouse._CvEngine, "instance", classmethod(lambda cls: _FakeEngine()))
+    provider = inhouse.InHouseFaceProvider()
+    monkeypatch.setattr(provider, "_load_antispoof", lambda: pytest.fail("anti-spoof must not run"))
+
+    result = provider.liveness(b"selfie")
+
+    assert result.score == 0.0
+    assert result.details["reason"] == "FACE_TOO_CLOSE"
+    assert result.details["face_extent"] == 0.9
+
+
+def test_antispoof_crop_pads_with_black_not_reflection() -> None:
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    from app.engines.providers.antispoof import crop_face
+
+    image = np.full((100, 100, 3), 200, np.uint8)
+    crop = crop_face(image, np.array([0, 0, 100, 100], np.float32), expansion=1.5)
+
+    assert crop.shape[:2] == (150, 150)
+    assert crop[0, 0].tolist() == [0, 0, 0]  # overflow is black (MiniFAS reference)
+    assert crop[75, 75].tolist() == [200, 200, 200]
+
+
+def test_storage_keys_are_unique_per_artifact() -> None:
+    from app.services.storage import build_key
+
+    first = build_key("t1", "KYC-1", "SELFIE", "selfie.jpg")
+    second = build_key("t1", "KYC-1", "SELFIE", "selfie.jpg")
+
+    assert first != second  # recaptures must not overwrite earlier evidence
+    assert first.endswith("-selfie.jpg")
+    assert "/selfie/" in first
+    assert ".." not in build_key("t1", "KYC-1", "SELFIE", "../../etc/passwd")

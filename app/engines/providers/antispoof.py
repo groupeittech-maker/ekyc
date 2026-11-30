@@ -24,7 +24,12 @@ _MODEL_IMG_SIZE = 128
 
 
 def crop_face(image: np.ndarray, bbox: np.ndarray, expansion: float = 1.5) -> np.ndarray:
-    """Extract a square face crop with reflection padding when near image edges."""
+    """Extract a square face crop, black-padded where it overflows the image.
+
+    Black padding matches the MiniFAS reference preprocessing the model was
+    trained with — reflection padding mirrors face fragments into the border,
+    which the model reads as a screen/print frame and scores as spoof.
+    """
     import cv2
 
     h, w = image.shape[:2]
@@ -41,7 +46,9 @@ def crop_face(image: np.ndarray, bbox: np.ndarray, expansion: float = 1.5) -> np
     right = max(0, x2 - w)
 
     crop = image[max(0, y1) : min(h, y2), max(0, x1) : min(w, x2)]
-    return cv2.copyMakeBorder(crop, top, bottom, left, right, cv2.BORDER_REFLECT_101)
+    return cv2.copyMakeBorder(
+        crop, top, bottom, left, right, cv2.BORDER_CONSTANT, value=(0, 0, 0)
+    )
 
 
 class AntiSpoofProvider:

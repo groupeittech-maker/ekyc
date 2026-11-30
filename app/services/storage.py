@@ -10,6 +10,7 @@ import os
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 from app.core.config import settings
 
@@ -157,5 +158,13 @@ def get_vault(profile: str | None) -> StorageBackend:
 
 
 def build_key(tenant_id: str, session_id: str, kind: str, filename: str) -> str:
+    """Unique key per stored artifact.
+
+    A random prefix keeps recaptures (several selfies or documents in one
+    session, same client filename) from overwriting each other — otherwise
+    earlier artifacts' ``sha256`` no longer match the stored bytes and the
+    evidence chain breaks. The client filename is reduced to its base name.
+    """
     day = datetime.now(timezone.utc).strftime("%Y/%m/%d")
-    return f"tenant/{tenant_id}/{day}/{session_id}/{kind.lower()}/{filename}"
+    safe_name = Path(filename.replace("\\", "/")).name or "file"
+    return f"tenant/{tenant_id}/{day}/{session_id}/{kind.lower()}/{uuid4().hex[:12]}-{safe_name}"
