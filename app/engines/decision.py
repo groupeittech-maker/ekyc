@@ -7,8 +7,19 @@ never compensate a failed check:
     any step FAILED marked reviewable / REVIEW    -> REVIEW
     any step PENDING or RETRY                     -> IN_PROGRESS
     optional step (e.g. NFC) submitted & FAILED   -> REJECTED
+    every active step PASSED                      -> VERIFIED
+                                                     (unless a HIGH fraud signal,
+                                                     or >= 2 steps passed only
+                                                     just -> REVIEW BORDERLINE)
     otherwise the informational score maps to
     ACCEPT / REVIEW / REJECT at the thresholds.
+
+Each step already applies its own calibrated pass threshold, so a session
+where every step PASSED is accepted outright: the weighted score sums raw
+confidences (a face match passing at 0.42 contributes 42 % of its weight)
+and would send every clean-but-near-threshold session to manual review.
+One near-threshold step is normal; several at once is the weak-identity
+pattern the score was meant to catch — that combination goes to review.
 
 ``RULES_VERSION`` is recorded in every KYC_DECISION audit event so a past
 decision can always be traced back to the exact ruleset that produced it.
@@ -26,7 +37,7 @@ from app.models.enums import CheckStatus, SessionStatus, Step
 
 # Bump whenever the decision semantics below change — recorded in every
 # KYC_DECISION audit event for reproducibility.
-RULES_VERSION = "1.1"
+RULES_VERSION = "1.3"
 
 # Steps handled by other engines and not reported on their own.
 _HIDDEN_STEPS = {Step.OCR, Step.SELFIE, Step.DOCUMENT}
@@ -133,6 +144,30 @@ def _compute_risk(
     return round((weighted / total) * 100, 2), contributions
 
 
+def _borderline_steps(steps: list[Step], internal: dict[str, Any] | None) -> list[str]:
+    """Steps that PASSED but sit below their « comfortable » margin.
+
+    A document verified without any MRZ/OCR read (e.g. NIU card) carries no
+    machine-read identity data: it counts as borderline too.
+    """
+    data = internal or {}
+    out: list[str] = []
+    for step in steps:
+        values = data.get(str(step)) or {}
+        if step == Step.FACE_MATCH:
+            if float(values.get("score", 1.0)) < settings.face_match_margin:
+                out.append(str(step))
+        elif step == Step.LIVENESS:
+            if float(values.get("score", 1.0)) < settings.liveness_margin:
+                out.append(str(step))
+        elif step == Step.DOCUMENT_VERIFICATION:
+            authenticity = float(values.get("authenticity_confidence", 1.0))
+            no_read = "ocr_confidence" in values and float(values["ocr_confidence"]) <= 0.0
+            if authenticity < settings.document_margin or no_read:
+                out.append(str(step))
+    return out
+
+
 def _risk_level(score: float, has_reviews: bool) -> str:
     if score < runtime.get("risk_review_threshold"):
         return "REJECT"
@@ -200,7 +235,10 @@ def decide(
             contributions=contributions,
         )
 
-    if score < runtime.get("risk_review_threshold"):
+    # Every step passed its own threshold: the score is informational only.
+    all_passed = all(checks.get(str(step)) == CheckStatus.PASSED for step in steps)
+
+    if not all_passed and score < runtime.get("risk_review_threshold"):
         return Decision(
             SessionStatus.REJECTED,
             ["LOW_CONFIDENCE"],
@@ -209,7 +247,19 @@ def decide(
             risk_level="REJECT",
             contributions=contributions,
         )
-    if score < runtime.get("risk_accept_threshold"):
+    if all_passed:
+        borderline = _borderline_steps(steps, internal)
+        if len(borderline) >= settings.borderline_review_min:
+            return Decision(
+                SessionStatus.REVIEW,
+                [f"BORDERLINE:{','.join(borderline)}"],
+                completed=True,
+                score=score,
+                risk_level="REVIEW",
+                contributions=contributions,
+            )
+
+    if not all_passed and score < runtime.get("risk_accept_threshold"):
         return Decision(
             SessionStatus.REVIEW,
             ["MEDIUM_CONFIDENCE"],

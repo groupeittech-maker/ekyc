@@ -146,6 +146,14 @@ class Settings(BaseSettings):
     face_match_threshold: float = 0.37
     liveness_threshold: float = 0.70
     document_review_threshold: float = 0.60
+    # « Passed, but only just » margins. A session where every step passed
+    # is verified outright, unless >= borderline_review_min steps sit below
+    # these margins — cumulated near-threshold results go to human review.
+    # Starting values, to be tuned on field data.
+    face_match_margin: float = 0.45
+    liveness_margin: float = 0.80
+    document_margin: float = 0.70
+    borderline_review_min: int = 2
     # Bounded recapture: quality-related failures return RETRY while the user
     # still has attempts left; afterwards the check escalates (REVIEW/FAILED).
     document_max_attempts: int = 3

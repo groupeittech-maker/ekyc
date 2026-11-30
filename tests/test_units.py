@@ -70,6 +70,73 @@ def test_decision_engine(checks: dict[str, str], expected: SessionStatus) -> Non
     assert decide(TRAVEL_INSURANCE, checks).status == expected
 
 
+_ALL_PASSED = {
+    "DOCUMENT_VERIFICATION": "PASSED",
+    "LIVENESS": "PASSED",
+    "FACE_MATCH": "PASSED",
+    "OTP": "PASSED",
+}
+_COMFORTABLE = {
+    "DOCUMENT_VERIFICATION": {"authenticity_confidence": 0.82, "ocr_confidence": 0.95},
+    "LIVENESS": {"score": 0.97},
+    "FACE_MATCH": {"score": 0.62},
+}
+# Field case KYC-2026-HU4V90BHNG: NIU card (no MRZ read), authenticity 0.656,
+# face match 0.4205 — every step passed, but two of them only just.
+_NEAR_THRESHOLD = {
+    "DOCUMENT_VERIFICATION": {"authenticity_confidence": 0.6562, "ocr_confidence": 0.0},
+    "LIVENESS": {"score": 0.9932},
+    "FACE_MATCH": {"score": 0.4205},
+}
+
+
+def test_all_steps_passed_with_margin_is_verified() -> None:
+    decision = decide(TRAVEL_INSURANCE, _ALL_PASSED, _COMFORTABLE)
+
+    assert decision.status == SessionStatus.VERIFIED
+    assert decision.risk_level == "ACCEPT"
+
+
+def test_single_borderline_step_is_still_verified_whatever_the_score() -> None:
+    internal = {**_COMFORTABLE, "FACE_MATCH": {"score": 0.4205}}
+
+    decision = decide(TRAVEL_INSURANCE, _ALL_PASSED, internal)
+
+    assert decision.status == SessionStatus.VERIFIED
+
+
+def test_cumulated_borderline_steps_go_to_review() -> None:
+    decision = decide(TRAVEL_INSURANCE, _ALL_PASSED, _NEAR_THRESHOLD)
+
+    assert decision.status == SessionStatus.REVIEW
+    assert decision.reasons == ["BORDERLINE:DOCUMENT_VERIFICATION,FACE_MATCH"]
+
+
+def test_document_without_any_read_counts_as_borderline() -> None:
+    internal = {
+        **_COMFORTABLE,
+        "DOCUMENT_VERIFICATION": {"authenticity_confidence": 0.9, "ocr_confidence": 0.0},
+        "FACE_MATCH": {"score": 0.40},
+    }
+
+    assert decide(TRAVEL_INSURANCE, _ALL_PASSED, internal).status == SessionStatus.REVIEW
+
+
+def test_all_passed_with_high_fraud_signal_still_goes_to_review() -> None:
+    internal = {**_COMFORTABLE, "fraud": {"level": "HIGH", "signals": [{"code": "DOC_REUSE"}]}}
+
+    decision = decide(TRAVEL_INSURANCE, _ALL_PASSED, internal)
+
+    assert decision.status == SessionStatus.REVIEW
+    assert decision.reasons == ["FRAUD_SIGNAL:DOC_REUSE"]
+
+
+def test_reviewable_step_still_forces_review() -> None:
+    checks = {**_ALL_PASSED, "DOCUMENT_VERIFICATION": "REVIEW"}
+
+    assert decide(TRAVEL_INSURANCE, checks, _COMFORTABLE).status == SessionStatus.REVIEW
+
+
 def test_policies_only_require_their_own_steps() -> None:
     decision = decide(CITIZEN, {"DOCUMENT_VERIFICATION": CheckStatus.PASSED, "OTP": "PASSED"})
 

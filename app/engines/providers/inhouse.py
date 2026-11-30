@@ -319,11 +319,20 @@ class InHouseOcrProvider(OcrProvider):
         # Constrain Tesseract to the MRZ character set and line layout.
         whitelist = "-c tessedit_char_whitelist=" "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<"
 
+        def _quality(mrz) -> tuple[float, bool]:
+            fields = parse_mrz(mrz)
+            return (
+                float(fields.get("checks_score", 0.0)),
+                bool(fields.get("checks_lenient", fields.get("checks_passed", False))),
+            )
+
         def _attempt(gray) -> tuple[object, list[str]]:
             binary, enhanced = self._preprocess_for_mrz(gray)
             # Laminated-card glare and phone-camera compression defeat any single
             # preprocessing — a genuine document was wrongly declared unreadable.
-            # Try several (variant, layout) combinations and keep the first MRZ.
+            # Try several (variant, layout) combinations; keep the read whose
+            # check digits score best (the first MRZ found is often a noisy one)
+            # and stop early once every check validates.
             variants = [binary, enhanced]
             try:
                 # Adaptive threshold copes with uneven lighting/shadows where
@@ -338,6 +347,7 @@ class InHouseOcrProvider(OcrProvider):
             variants.append(gray)
 
             texts: list[str] = []
+            best, best_score = None, -1.0
             for variant in variants:
                 for psm in (6, 4):
                     config = f"--psm {psm} {whitelist}"
@@ -349,13 +359,45 @@ class InHouseOcrProvider(OcrProvider):
                         continue
                     texts.append(text)
                     mrz = find_mrz(text)
-                    if mrz:
+                    if not mrz:
+                        continue
+                    score, lenient = _quality(mrz)
+                    if lenient:
                         return mrz, texts
-            return None, texts
+                    if score > best_score:
+                        best, best_score = mrz, score
+            return best, texts
+
+        def _mrz_band(gray):
+            """Bottom of the document, upscaled: MRZ glyphs at full-page scale
+            are too small for Tesseract — reading the band alone at a larger
+            size fixed reads whose check digits all failed (field data)."""
+            h = gray.shape[0]
+            band = gray[int(h * 0.62) :, :]
+            scale = 2000 / max(band.shape[1], 1)
+            return engine.cv2.resize(
+                band, None, fx=scale, fy=scale, interpolation=engine.cv2.INTER_CUBIC
+            )
+
+        def _best_upright(gray) -> tuple[object, list[str]]:
+            """MRZ band first, then the full frame; keep the better read."""
+            found: list[object] = []
+            texts: list[str] = []
+            for frame in (_mrz_band(gray), gray):
+                mrz, more = _attempt(frame)
+                texts.extend(more)
+                if mrz is None:
+                    continue
+                if _quality(mrz)[1]:
+                    return mrz, texts
+                found.append(mrz)
+            if not found:
+                return None, texts
+            return max(found, key=lambda m: _quality(m)[0]), texts
 
         texts: list[str] = []
         gray = engine.cv2.cvtColor(img, engine.cv2.COLOR_BGR2GRAY)
-        mrz, texts = _attempt(gray)
+        mrz, texts = _best_upright(gray)
         if mrz:
             return mrz, "\n".join(t for t in texts if t)
 
@@ -369,7 +411,7 @@ class InHouseOcrProvider(OcrProvider):
             engine.cv2.ROTATE_180,
         ):
             rotated_gray = engine.cv2.rotate(gray, code)
-            mrz, more_texts = _attempt(rotated_gray)
+            mrz, more_texts = _best_upright(rotated_gray)
             texts.extend(more_texts)
             if mrz:
                 return mrz, "\n".join(t for t in texts if t)
