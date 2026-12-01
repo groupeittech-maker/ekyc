@@ -101,6 +101,10 @@ class Settings(BaseSettings):
     # Empty = the packaged manifest shipped with the app (models_manifest.json).
     manifest_path: str = ""
     # Relative paths within the OpenCV Zoo model tree (git-lfs backed).
+    # OCR-B MRZ traineddata directory override (mrz.traineddata inside).
+    # Empty -> <biometrics_model_dir>/tessdata, provisioned by
+    # scripts/fetch_mrz_tessdata; absent -> generic eng data.
+    mrz_tessdata_dir: str = ""
     face_detector_model: str = "face_detection_yunet/face_detection_yunet_2023mar.onnx"
     face_recognizer_model: str = "face_recognition_sface/face_recognition_sface_2021dec.onnx"
     # media.githubusercontent serves the actual LFS blobs (raw returns pointers).

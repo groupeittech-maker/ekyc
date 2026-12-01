@@ -31,7 +31,7 @@ from app.engines.providers.base import (
     OcrProvider,
     OcrResult,
 )
-from app.engines.providers.models import model_path
+from app.engines.providers.models import model_dir, model_path
 from app.engines.providers.mrz import find_mrz, parse_mrz
 
 logger = logging.getLogger(__name__)
@@ -65,6 +65,26 @@ def liveness_score(sharpness: float, face_ratio: float, saturation_std: float) -
     colour = _clamp(saturation_std / 45.0)
     # Sharpness and a real face dominate; colour is a lighter anti-print signal.
     return round(_clamp(0.5 * sharp + 0.35 * size + 0.15 * colour), 4)
+
+
+def _mrz_lang_config() -> str:
+    """Use the OCR-B MRZ traineddata when provisioned, else generic eng.
+
+    MRZ glyphs are printed in the ICAO OCR-B font; the purpose-trained
+    ``mrz.traineddata`` reads them far more reliably than the generic
+    language data (field-measured). The file is checked at call time so a
+    missing model simply falls back to the default reader.
+    """
+    from pathlib import Path
+
+    candidates = []
+    if settings.mrz_tessdata_dir:
+        candidates.append(Path(settings.mrz_tessdata_dir))
+    candidates.append(model_dir() / "tessdata")
+    for base in candidates:
+        if (base / "mrz.traineddata").exists():
+            return f"-l mrz --tessdata-dir {base}"
+    return ""
 
 
 # --------------------------------------------------------------------------- #
@@ -318,6 +338,9 @@ class InHouseOcrProvider(OcrProvider):
 
         # Constrain Tesseract to the MRZ character set and line layout.
         whitelist = "-c tessedit_char_whitelist=" "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<"
+        # OCR-B MRZ model when provisioned (scripts/fetch_mrz_tessdata),
+        # generic eng otherwise.
+        lang_cfg = _mrz_lang_config()
 
         def _quality(mrz) -> tuple[float, bool]:
             fields = parse_mrz(mrz)
@@ -350,7 +373,7 @@ class InHouseOcrProvider(OcrProvider):
             best, best_score = None, -1.0
             for variant in variants:
                 for psm in (6, 4):
-                    config = f"--psm {psm} {whitelist}"
+                    config = f"{lang_cfg} --psm {psm} {whitelist}".strip()
                     try:
                         text = pytesseract.image_to_string(
                             Image.fromarray(variant), config=config

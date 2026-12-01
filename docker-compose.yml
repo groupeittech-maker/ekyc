@@ -63,6 +63,15 @@ services:
       EKYC_BIOMETRICS_MODEL_DIR: /srv/ekyc/var/models
     volumes: ["models:/srv/ekyc/var/models"]
 
+  # One-shot: provision the OCR-B MRZ traineddata for Tesseract reads.
+  # Idempotent — falls back to generic eng data when absent.
+  mrz-tessdata-init:
+    build: .
+    command: python -m scripts.fetch_mrz_tessdata
+    environment:
+      EKYC_BIOMETRICS_MODEL_DIR: /srv/ekyc/var/models
+    volumes: ["models:/srv/ekyc/var/models"]
+
   api:
     build: .
     command: >-

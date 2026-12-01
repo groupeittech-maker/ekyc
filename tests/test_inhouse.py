@@ -108,3 +108,23 @@ def test_storage_keys_are_unique_per_artifact() -> None:
     assert first.endswith("-selfie.jpg")
     assert "/selfie/" in first
     assert ".." not in build_key("t1", "KYC-1", "SELFIE", "../../etc/passwd")
+
+
+def test_mrz_lang_config_falls_back_without_model(tmp_path, monkeypatch) -> None:
+    from app.core.config import settings
+    from app.engines.providers import inhouse
+
+    monkeypatch.setattr(settings, "mrz_tessdata_dir", str(tmp_path), raising=False)
+    monkeypatch.setattr(inhouse, "model_dir", lambda: tmp_path / "nope")
+    assert inhouse._mrz_lang_config() == ""
+
+
+def test_mrz_lang_config_uses_provisioned_model(tmp_path, monkeypatch) -> None:
+    from app.core.config import settings
+    from app.engines.providers import inhouse
+
+    (tmp_path / "mrz.traineddata").write_bytes(b"fake")
+    monkeypatch.setattr(settings, "mrz_tessdata_dir", str(tmp_path), raising=False)
+    cfg = inhouse._mrz_lang_config()
+    assert cfg.startswith("-l mrz ")
+    assert str(tmp_path) in cfg
