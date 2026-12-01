@@ -212,3 +212,45 @@ def test_niu_partially_corrected_noise_mrz_is_discarded() -> None:
     ocr = _extract([b"r", b"v"], _FakeProvider([noise, verso]), "NIU")
     assert ocr.fields["mrz_side"] == -1
     assert "mrz_format" not in ocr.fields
+
+
+def test_liveness_averages_antispoof_over_crop_scales(monkeypatch) -> None:
+    """One crop scale is noise (0.025 vs 0.96 measured on the same selfie):
+    the anti-spoof score is the mean over every configured scale."""
+    np = pytest.importorskip("numpy")
+    from app.core.config import settings
+    from app.engines.providers import inhouse
+
+    class _FakeEngine:
+        def decode(self, data):
+            return np.zeros((1280, 720, 3), np.uint8)
+
+        def detect_faces(self, image):
+            return [np.array([210, 400, 300, 400, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.99], np.float32)]
+
+        def largest_face(self, image, faces):
+            return faces[0], float(faces[0][2] * faces[0][3])
+
+        def sharpness(self, image):
+            return 500.0
+
+        def saturation_std(self, image):
+            return 40.0
+
+    seen = []
+
+    class _FakeAntispoof:
+        def predict(self, crop):
+            seen.append(crop.shape[0])
+            return {"real_score": {600: 0.025, 800: 0.962, 1080: 0.219}[crop.shape[0]]}
+
+    monkeypatch.setattr(inhouse._CvEngine, "instance", classmethod(lambda cls: _FakeEngine()))
+    monkeypatch.setattr(settings, "antispoof_crop_scales", (1.5, 2.0, 2.7))
+    provider = inhouse.InHouseFaceProvider()
+    monkeypatch.setattr(provider, "_load_antispoof", lambda: _FakeAntispoof())
+
+    result = provider.liveness(b"selfie")
+
+    assert sorted(seen) == [600, 800, 1080]
+    assert result.details["antispoof_score"] == round((0.025 + 0.962 + 0.219) / 3, 4)
+    assert set(result.details["antispoof_scales"]) == {"1.5", "2.0", "2.7"}

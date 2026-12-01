@@ -119,6 +119,12 @@ class Settings(BaseSettings):
     antispoof_model: str = "antispoof_quantized.onnx"
     # Logit-difference threshold for the raw MiniFAS output (0.0 = real > spoof).
     antispoof_threshold: float = 0.0
+    # Crop expansions averaged by the anti-spoof model (see inhouse.liveness).
+    antispoof_crop_scales: tuple[float, ...] = (1.5, 2.0, 2.7)
+    # Retry budget spent on a GOOD-quality capture (heuristic at or above
+    # this) while the anti-spoof model still doubts: human review instead of
+    # a hard rejection — a model doubt alone must never lock a person out.
+    liveness_review_min_quality: float = 0.8
     # SFace cosine similarity calibration -> normalized [0,1] match score.
     face_match_cos_reject: float = 0.25
     face_match_cos_accept: float = 0.55

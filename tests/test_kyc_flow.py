@@ -187,3 +187,69 @@ def test_flow_not_enabled_for_tenant_is_refused(client: TestClient, tenant_token
         json={"flow": "BANK_ACCOUNT"},
     )
     assert response.status_code == 403
+
+
+def _doubting_face_provider(heuristic: float):
+    """Anti-spoof model doubts (low score) on a capture of given quality."""
+    from app.engines.providers.base import FaceResult
+    from app.engines.providers.stub import StubFaceProvider
+
+    class _Doubting(StubFaceProvider):
+        def liveness(self, selfie: bytes) -> FaceResult:
+            return FaceResult(
+                score=0.2,
+                provider="doubting",
+                details={"faces": 1, "antispoof_score": 0.05, "heuristic": heuristic},
+            )
+
+    return _Doubting()
+
+
+def _spend_selfie_budget(client, tenant_token):
+    from app.core.config import settings
+
+    session = create_session(client, tenant_token)
+    headers = session_headers(session["verification_url"])
+    base = f"/v1/verification/{session['session_id']}"
+    give_consent(client, headers, base)
+    client.post(
+        f"{base}/document",
+        headers=headers,
+        files={"file": ("passport.txt", PASSPORT_MRZ.encode(), "text/plain")},
+        data={"document_type": "PASSPORT"},
+    )
+    state = None
+    for _ in range(settings.selfie_max_attempts):
+        state = client.post(
+            f"{base}/selfie", headers=headers, files={"file": ("s.jpg", b"selfie", "image/jpeg")}
+        ).json()
+    return state
+
+
+def test_model_doubt_on_clean_selfie_goes_to_review_not_rejection(
+    client: TestClient, tenant_token: str, monkeypatch
+) -> None:
+    """Budget spent, but the capture is clean and only the anti-spoof model
+    doubts: a human reviews — the person is not locked out — and the face
+    match still runs so the reviewer has it."""
+    import app.engines.biometrics as biometrics
+
+    monkeypatch.setattr(biometrics, "get_face_provider", lambda: _doubting_face_provider(0.95))
+    state = _spend_selfie_budget(client, tenant_token)
+
+    assert state["checks"]["LIVENESS"] == "REVIEW"
+    assert state["checks"]["FACE_MATCH"] == "PASSED"
+    assert state["status"] != "REJECTED"
+
+
+def test_model_doubt_on_poor_selfie_still_fails(
+    client: TestClient, tenant_token: str, monkeypatch
+) -> None:
+    """A poor capture (low quality heuristic) gives no ground for review."""
+    import app.engines.biometrics as biometrics
+
+    monkeypatch.setattr(biometrics, "get_face_provider", lambda: _doubting_face_provider(0.4))
+    state = _spend_selfie_budget(client, tenant_token)
+
+    assert state["checks"]["LIVENESS"] == "FAILED"
+    assert state["status"] == "REJECTED"

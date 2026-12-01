@@ -253,8 +253,17 @@ class InHouseFaceProvider(FaceProvider):
 
         antispoof = self._load_antispoof()
         if antispoof is not None:
-            crop = _antispoof.crop_face(image, best_face)
-            prediction = antispoof.predict(crop)
+            # Averaged over several crop scales: field-measured on production
+            # selfies, the SAME image scored 0.025 at one scale and 0.96 at
+            # the next — a single crop is a coin toss, not a measurement.
+            per_scale = {
+                str(exp): antispoof.predict(_antispoof.crop_face(image, best_face, expansion=exp))[
+                    "real_score"
+                ]
+                for exp in settings.antispoof_crop_scales
+            }
+            real_score = sum(per_scale.values()) / len(per_scale)
+            prediction = {"real_score": real_score}
             # Anti-spoofing dominates, but image-quality heuristics keep a small voice.
             score = round(0.85 * prediction["real_score"] + 0.15 * heuristic, 4)
             details = {
@@ -263,6 +272,7 @@ class InHouseFaceProvider(FaceProvider):
                 "face_ratio": round(face_ratio, 4),
                 "saturation_std": round(saturation, 2),
                 "antispoof_score": round(prediction["real_score"], 4),
+                "antispoof_scales": {k: round(v, 4) for k, v in per_scale.items()},
                 "heuristic": round(heuristic, 4),
             }
         else:

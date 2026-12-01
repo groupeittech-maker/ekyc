@@ -52,6 +52,17 @@ def _selfie_attempts(db: Session, session_id: str) -> int:
     )
 
 
+def _model_doubt_on_good_capture(details: dict) -> bool:
+    """Low score caused by the anti-spoof model alone on a clean capture
+    (face found, sharp, well framed) — a doubt for a human, not proof of
+    fraud. Quality failures (no face, too close…) carry a ``reason`` and stay
+    hard failures."""
+    if details.get("reason"):
+        return False
+    heuristic = details.get("heuristic")
+    return heuristic is not None and float(heuristic) >= settings.liveness_review_min_quality
+
+
 def process_selfie(db: Session, session: KycSession, selfie: bytes) -> dict[str, CheckStatus]:
     provider = get_face_provider()
     policy = kyc.policy_of(session)
@@ -62,8 +73,12 @@ def process_selfie(db: Session, session: KycSession, selfie: bytes) -> dict[str,
     liveness = provider.liveness(selfie)
     if liveness.score >= runtime.get("liveness_threshold"):
         liveness_status = CheckStatus.PASSED
+    elif can_retry:
+        liveness_status = CheckStatus.RETRY
+    elif _model_doubt_on_good_capture(liveness.details):
+        liveness_status = CheckStatus.REVIEW
     else:
-        liveness_status = CheckStatus.RETRY if can_retry else CheckStatus.FAILED
+        liveness_status = CheckStatus.FAILED
     _record(db, session, str(Step.LIVENESS), liveness_status, liveness.score, liveness.details)
     audit.record_event(
         db,
@@ -97,7 +112,7 @@ def process_selfie(db: Session, session: KycSession, selfie: bytes) -> dict[str,
     if not policy.requires(Step.FACE_MATCH):
         return results
 
-    if liveness_status != CheckStatus.PASSED:
+    if liveness_status not in (CheckStatus.PASSED, CheckStatus.REVIEW):
         # A capture that may still be retried leaves the match pending; a
         # definitive spoof means matching it would be meaningless.
         if liveness_status == CheckStatus.FAILED:
