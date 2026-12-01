@@ -148,7 +148,7 @@
 
   <section id="step-selfie" hidden>
     <h2>Selfie et preuve de vie</h2>
-    <p class="step-desc">Tenez le telephone a bout de bras et placez tout votre visage dans l'ovale, sans lunettes de soleil ni couvre-chef. Eclairez votre visage de face : placez-vous face a la fenetre ou a la lampe, jamais dos ou de cote a la lumiere.</p>
+    <p class="step-desc">Tenez le telephone a bout de bras et placez tout votre visage dans l'ovale, sans lunettes de soleil ni couvre-chef. Eclairez votre visage de face : placez-vous face a la fenetre ou a la lampe, jamais dos ou de cote a la lumiere. Quelques petits mouvements de tete vous seront demandes pour prouver que vous etes bien la personne presente.</p>
     <div class="retry-box" id="selfie-retry-box" hidden>
       <div class="retry-hint" id="selfie-retry">La capture n'a pas ete retenue. Recentrez votre visage, dans un endroit eclaire.</div>
       <button id="selfie-restart">🔄 Reprendre</button>
@@ -654,11 +654,67 @@ function documentCrop(video) {
 
 let selfieStream = null;
 let documentStream = null;
+let activeChallenge = null; // { id, steps } — defi tire cote serveur
+let activeCapture = null; // { baseline, final, frames: [{step, blob}] }
+
+const STEP_TEXT = {
+  TURN: "Tournez doucement la tete (gauche ou droite)",
+  UP: "Levez le menton",
+  DOWN: "Baissez le menton",
+  CLOSER: "Rapprochez le telephone de votre visage",
+};
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function setSelfieGuide(text) {
+  const hint = document.querySelector("#selfie-frame .tap-hint");
+  if (hint) hint.textContent = text;
+}
+
+// Image reduite pour les images du defi : suffisant pour les reperes du
+// visage, nettement plus legere que la photo pleine resolution.
+function captureSmallFrame(video) {
+  const scale = Math.min(1, 480 / video.videoWidth);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(video.videoWidth * scale);
+  canvas.height = Math.round(video.videoHeight * scale);
+  canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.7));
+}
+
+// Defi actif : photo de face initiale, puis ~2,4 s de captures par etape,
+// puis une derniere photo de face. Le serveur verifie que chaque mouvement
+// a eu lieu dans son propre groupe d'images, dans l'ordre tire.
+async function runActiveSelfie(challenge) {
+  const video = $("selfie-video");
+  activeChallenge = { id: challenge.challenge_id, steps: challenge.steps };
+  activeCapture = { baseline: null, final: null, frames: [] };
+  setSelfieGuide("Restez immobile, on capture votre visage de face…");
+  await sleep(1200);
+  activeCapture.baseline = await captureFrame(video);
+  for (let i = 0; i < challenge.steps.length; i++) {
+    setSelfieGuide(`Etape ${i + 1}/${challenge.steps.length} — ${STEP_TEXT[challenge.steps[i]] || challenge.steps[i]}`);
+    await sleep(800);
+    const end = Date.now() + 2400;
+    while (Date.now() < end) {
+      activeCapture.frames.push({ step: i, blob: await captureSmallFrame(video) });
+      await sleep(300);
+    }
+  }
+  setSelfieGuide("Revenez face a la camera…");
+  await sleep(900);
+  activeCapture.final = await captureFrame(video);
+}
 
 bind("selfie-camera", async () => {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error("Camera indisponible — utilisez le choix de fichier ci-dessous");
   }
+  // Le defi est tire AVANT la capture : son ordre reste inconnu jusqu'au
+  // moment ou la camera s'ouvre, ce qu'une photo ou une video ne peut suivre.
+  let challenge = null;
+  try {
+    challenge = await call("/liveness/challenge", { method: "POST" });
+  } catch (_) { /* repli : selfie passif */ }
   stopStream(selfieStream);
   $("selfie-video").hidden = false;
   $("selfie-preview").hidden = true;
@@ -668,6 +724,31 @@ bind("selfie-camera", async () => {
     $("selfie-video").hidden = true;
     throw error;
   }
+  if (challenge && Array.isArray(challenge.steps) && challenge.steps.length) {
+    try {
+      await runActiveSelfie(challenge);
+    } catch (error) {
+      $("selfie-video").hidden = true;
+      stopStream(selfieStream);
+      selfieStream = null;
+      activeChallenge = null;
+      activeCapture = null;
+      setSelfieGuide("Touchez l'image pour prendre le selfie");
+      throw error;
+    }
+    stopStream(selfieStream);
+    selfieStream = null;
+    $("selfie-video").hidden = true;
+    $("selfie-shoot").hidden = true;
+    capturedSelfie = activeCapture.baseline;
+    $("selfie-preview").src = URL.createObjectURL(activeCapture.baseline);
+    $("selfie-preview").hidden = false;
+    setSelfieGuide("Touchez l'image pour reprendre le selfie");
+    showError("");
+    return null;
+  }
+  activeChallenge = null;
+  activeCapture = null;
   $("selfie-shoot").hidden = false;
 });
 
@@ -731,7 +812,11 @@ bind("document-shoot", async () => {
 
 // Toucher l'image capture directement — plus besoin de chercher « Capturer ».
 $("document-frame").addEventListener("click", () => $("document-shoot").click());
-$("selfie-frame").addEventListener("click", () => $("selfie-shoot").click());
+$("selfie-frame").addEventListener("click", () => {
+  // Pendant le defi actif, les captures sont automatiques : un toucher ne
+  // doit pas interrompre la sequence.
+  if (selfieStream && !$("selfie-shoot").hidden) $("selfie-shoot").click();
+});
 $("document-video").addEventListener("loadedmetadata", layoutDocumentGuide);
 window.addEventListener("resize", layoutDocumentGuide);
 
@@ -750,8 +835,11 @@ function resetSelfieStep() {
   stopStream(selfieStream);
   selfieStream = null;
   capturedSelfie = null;
+  activeChallenge = null;
+  activeCapture = null;
   for (const id of ["selfie-preview", "selfie-video", "selfie-shoot"]) $(id).hidden = true;
   $("selfie-file").value = "";
+  setSelfieGuide("Touchez l'image pour prendre le selfie");
 }
 
 bind("document-restart", async () => {
@@ -819,7 +907,21 @@ bind("selfie-submit", async () => {
   const input = $("selfie-file");
   if (!capturedSelfie && !input.files.length) throw new Error("Prenez ou choisissez un selfie d'abord");
   const form = new FormData();
-  form.append("file", capturedSelfie || input.files[0], "selfie.jpg");
+  if (activeChallenge && activeCapture && activeCapture.final) {
+    // Defi actif : la photo de face initiale sert de base, les images des
+    // etapes et la photo finale sont envoyees avec leur index d'etape.
+    form.append("challenge_id", activeChallenge.id);
+    form.append("file", activeCapture.baseline, "selfie.jpg");
+    form.append("file_final", activeCapture.final, "selfie-final.jpg");
+    const stepsParam = [];
+    for (const frame of activeCapture.frames) {
+      form.append("frames", frame.blob, "frame.jpg");
+      stepsParam.push(String(frame.step));
+    }
+    form.append("frame_steps", stepsParam.join(","));
+  } else {
+    form.append("file", capturedSelfie || input.files[0], "selfie.jpg");
+  }
   stopStream(selfieStream);
   selfieStream = null;
   selfieRestarted = false;

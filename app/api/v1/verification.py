@@ -21,7 +21,7 @@ from app.api.deps import (
 )
 from app.core.config import settings
 from app.core.security import hash_secret, verify_secret
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from app.db.base import utcnow
 from sqlalchemy import select
@@ -49,6 +49,8 @@ from app.schemas import (
     TransferExchangeResponse,
 )
 from app.services import kyc
+from app.engines import active_liveness
+from pydantic import BaseModel
 from app.services.archive import store_artifact
 from app.workers.tasks import process_document, process_selfie
 
@@ -298,17 +300,98 @@ async def upload_document(
     )
 
 
+class LivenessChallengeResponse(BaseModel):
+    challenge_id: str
+    steps: list[str]
+    expires_in: int
+
+
+@router.post("/liveness/challenge", response_model=LivenessChallengeResponse)
+def liveness_challenge(session: VerificationSession, db: DbSession) -> LivenessChallengeResponse:
+    """Draw a random head-movement sequence for the next selfie capture.
+
+    Single use and short-lived: the order is unknown until the capture
+    starts, which is what a photo, a screen or a pre-recorded video cannot
+    follow.
+    """
+    require_open(session)
+    _require_consent(session)
+    challenge = {
+        "id": secrets.token_urlsafe(18),
+        "steps": active_liveness.new_challenge(),
+        "issued_at": utcnow().isoformat(),
+        "used": False,
+    }
+    session.internal = {**(session.internal or {}), active_liveness.INTERNAL_KEY: challenge}
+    db.commit()
+    return LivenessChallengeResponse(
+        challenge_id=challenge["id"],
+        steps=challenge["steps"],
+        expires_in=settings.active_liveness_challenge_ttl_seconds,
+    )
+
+
+def _consume_challenge(session: KycSession, challenge_id: str) -> list[str]:
+    challenge = (session.internal or {}).get(active_liveness.INTERNAL_KEY)
+    if not isinstance(challenge, dict) or not secrets.compare_digest(
+        str(challenge.get("id", "")), challenge_id
+    ):
+        raise HTTPException(status.HTTP_409_CONFLICT, "CHALLENGE_INVALID")
+    if challenge.get("used"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "CHALLENGE_USED")
+    issued = datetime.fromisoformat(challenge["issued_at"])
+    if utcnow() - issued > timedelta(seconds=settings.active_liveness_challenge_ttl_seconds):
+        raise HTTPException(status.HTTP_409_CONFLICT, "CHALLENGE_EXPIRED")
+    session.internal = {
+        **(session.internal or {}),
+        active_liveness.INTERNAL_KEY: {**challenge, "used": True},
+    }
+    return list(challenge["steps"])
+
+
 @router.post("/selfie", response_model=StepResultResponse, status_code=status.HTTP_202_ACCEPTED)
 async def upload_selfie(
     session: VerificationSession,
     db: DbSession,
     request: Request,
     file: Annotated[UploadFile, File()],
+    challenge_id: Annotated[str | None, Form()] = None,
+    file_final: Annotated[UploadFile | None, File()] = None,
+    frames: Annotated[list[UploadFile] | None, File()] = None,
+    frame_steps: Annotated[str | None, Form()] = None,
 ) -> StepResultResponse:
+    """Passive selfie (``file`` only) or active challenge: ``file`` = first
+    frontal frame, ``file_final`` = last frontal frame, ``frames`` = frames
+    captured during the steps, ``frame_steps`` = comma-separated step index of
+    each frame (same order)."""
     require_open(session)
     _require_consent(session)
     data = await _read_upload(file)
     _require_image(data, settings.face_provider, "file")
+    active_payload: list[tuple[int, bytes]] | None = None
+    final_data: bytes | None = None
+    steps: list[str] | None = None
+    if challenge_id:
+        steps = _consume_challenge(session, challenge_id)
+        if file_final is None or not frames:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "CHALLENGE_FRAMES_REQUIRED")
+        if len(frames) > settings.active_liveness_max_frames:
+            raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "TOO_MANY_FRAMES")
+        try:
+            indexes = [int(v) for v in (frame_steps or "").split(",") if v.strip() != ""]
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "frame_steps: invalid") from exc
+        if len(indexes) != len(frames) or any(i < 0 or i >= len(steps) for i in indexes):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "frame_steps: invalid")
+        final_data = await _read_upload(file_final)
+        _require_image(final_data, settings.face_provider, "file_final")
+        active_payload = []
+        for index, frame in zip(indexes, frames):
+            frame_data = await _read_upload(frame)
+            if len(frame_data) > settings.active_liveness_max_frame_bytes:
+                raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Frame too large")
+            _require_image(frame_data, settings.face_provider, "frames")
+            active_payload.append((index, frame_data))
     artifact = store_artifact(
         db,
         tenant_id=session.tenant_id,
@@ -331,9 +414,31 @@ async def upload_selfie(
     )
     artifact_id = artifact.id
     session_id = session.id
+    active_meta = None
+    if active_payload is not None:
+        def _frame(name: str, payload: bytes) -> str:
+            return store_artifact(
+                db,
+                tenant_id=session.tenant_id,
+                session_id=session.id,
+                kind=ArtifactKind.SELFIE_FRAME,
+                filename=name,
+                data=payload,
+                content_type="image/jpeg",
+                vault_profile=session.vault_profile,
+            ).id
+
+        active_meta = {
+            "steps": steps,
+            "final_artifact_id": _frame("selfie-final", final_data),
+            "frames": [[index, _frame(f"frame-{index}", payload)] for index, payload in active_payload],
+        }
+    # A recapture after RETRY is « being analysed » again (same as documents).
+    if str(session.checks.get(str(Step.LIVENESS))) == str(CheckStatus.RETRY):
+        kyc.set_check(db, session, Step.LIVENESS, CheckStatus.PENDING)
     db.commit()
 
-    process_selfie.delay(session_id, artifact_id)
+    process_selfie.delay(session_id, artifact_id, active_meta)
     return _step_result(db, session)
 
 

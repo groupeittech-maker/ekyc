@@ -63,15 +63,32 @@ def _model_doubt_on_good_capture(details: dict) -> bool:
     return heuristic is not None and float(heuristic) >= settings.liveness_review_min_quality
 
 
-def process_selfie(db: Session, session: KycSession, selfie: bytes) -> dict[str, CheckStatus]:
+def process_selfie(
+    db: Session,
+    session: KycSession,
+    selfie: bytes,
+    active: dict | None = None,
+) -> dict[str, CheckStatus]:
+    """``active`` = {"steps": [...], "final": bytes, "frames": [(step, bytes)]}
+    when the capture followed a random head-movement challenge."""
     provider = get_face_provider()
     policy = kyc.policy_of(session)
     results: dict[str, CheckStatus] = {}
     attempts = _selfie_attempts(db, session.id)
     can_retry = attempts < settings.selfie_max_attempts
 
-    liveness = provider.liveness(selfie)
-    if liveness.score >= runtime.get("liveness_threshold"):
+    if active:
+        liveness = provider.active_liveness(
+            selfie, active["final"], list(active["steps"]), list(active["frames"])
+        )
+    else:
+        liveness = provider.liveness(selfie)
+    if liveness.details.get("active_passed"):
+        # The random challenge was followed: strong evidence of a live person,
+        # independent of skin tone and lighting — the passive model, which
+        # proved unreliable on those, stays in the details for audit only.
+        liveness_status = CheckStatus.PASSED
+    elif liveness.score >= runtime.get("liveness_threshold"):
         liveness_status = CheckStatus.PASSED
     elif can_retry:
         liveness_status = CheckStatus.RETRY
@@ -104,6 +121,7 @@ def process_selfie(db: Session, session: KycSession, selfie: bytes) -> dict[str,
             internal={
                 "score": liveness.score,
                 "provider": liveness.provider,
+                "mode": "active" if active else "passive",
                 **({"reason": liveness.details["reason"]} if liveness.details.get("reason") else {}),
             },
         )

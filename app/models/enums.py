@@ -67,6 +67,8 @@ class ArtifactKind(StrEnum):
     DOCUMENT_IMAGE = "DOCUMENT_IMAGE"
     DOCUMENT_VERSO = "DOCUMENT_VERSO"
     SELFIE = "SELFIE"
+    # Frames of the active-liveness challenge (not counted as selfie attempts).
+    SELFIE_FRAME = "SELFIE_FRAME"
     NFC_COM = "NFC_COM"
     NFC_SOD = "NFC_SOD"
     NFC_DG1 = "NFC_DG1"

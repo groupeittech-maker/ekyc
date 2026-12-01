@@ -125,6 +125,18 @@ class Settings(BaseSettings):
     # this) while the anti-spoof model still doubts: human review instead of
     # a hard rejection — a model doubt alone must never lock a person out.
     liveness_review_min_quality: float = 0.8
+    # Active liveness (random head-movement challenge, engines/active_liveness).
+    # Thresholds are relative to the person's own frontal baseline frame; the
+    # measured values are stored with each result for recalibration.
+    active_liveness_turn_min: float = 0.22  # |yaw| shift, in inter-eye distances
+    active_liveness_pitch_min: float = 0.10  # nose depth shift between eyes and mouth
+    active_liveness_closer_min: float = 0.18  # face width growth (+18 %)
+    # Same person from the first to the last frontal frame (SFace cosine):
+    # a face swapped mid-challenge is fraud evidence.
+    active_liveness_min_self_cosine: float = 0.45
+    active_liveness_challenge_ttl_seconds: int = 180
+    active_liveness_max_frames: int = 48
+    active_liveness_max_frame_bytes: int = 1_000_000
     # SFace cosine similarity calibration -> normalized [0,1] match score.
     face_match_cos_reject: float = 0.25
     face_match_cos_accept: float = 0.55

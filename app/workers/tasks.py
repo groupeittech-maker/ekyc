@@ -161,7 +161,9 @@ process_document.on_failure = _on_document_failure
     retry_jitter=True,
     retry_kwargs={"max_retries": _TASK_MAX_RETRIES},
 )
-def process_selfie(self, session_id: str, artifact_id: str) -> str:  # noqa: ANN001
+def process_selfie(  # noqa: ANN001
+    self, session_id: str, artifact_id: str, active_meta: dict | None = None
+) -> str:
     with db_session() as db:
         session = db.get(KycSession, session_id)
         artifact = db.get(Artifact, artifact_id)
@@ -170,7 +172,17 @@ def process_selfie(self, session_id: str, artifact_id: str) -> str:  # noqa: ANN
         if not _check_pending(session, Step.LIVENESS):
             return "ALREADY_APPLIED"
         started = time.perf_counter()
-        biometrics.process_selfie(db, session, read_artifact(artifact))
+        active = None
+        if active_meta:
+            final = db.get(Artifact, active_meta["final_artifact_id"])
+            frames = [(int(i), db.get(Artifact, aid)) for i, aid in active_meta["frames"]]
+            if final is not None and all(a is not None for _, a in frames):
+                active = {
+                    "steps": active_meta["steps"],
+                    "final": read_artifact(final),
+                    "frames": [(i, read_artifact(a)) for i, a in frames],
+                }
+        biometrics.process_selfie(db, session, read_artifact(artifact), active)
         _log_gpu_task("process_selfie", session, started)
         return str(kyc.evaluate(db, session))
 

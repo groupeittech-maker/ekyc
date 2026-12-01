@@ -100,6 +100,21 @@ class StubFaceProvider(FaceProvider):
             return FaceResult(score=0.05, provider=self.name, details={"reason": "TEST_DIRECTIVE"})
         return FaceResult(score=_score_from(selfie, "liveness", 0.75, 0.99), provider=self.name)
 
+    def active_liveness(self, baseline, final, steps, frames) -> FaceResult:
+        if "LIVENESS_FAIL" in _as_text(baseline):
+            return self.liveness(baseline)
+        if "FACE_CHANGED" in _as_text(final):
+            return FaceResult(score=0.0, provider=self.name, details={"reason": "FACE_CHANGED", "active_passed": False})
+        completed = {index for index, _ in frames}
+        passed = all(index in completed for index in range(len(steps))) and not any(
+            "CHALLENGE_FAIL" in _as_text(data) for _, data in frames
+        )
+        return FaceResult(
+            score=0.95 if passed else 0.2,
+            provider=self.name,
+            details={"active_passed": passed, "heuristic": 0.95},
+        )
+
     def match(self, selfie: bytes, document_image: bytes) -> FaceResult:
         if "FACE_MATCH_FAIL" in _as_text(selfie):
             return FaceResult(score=0.12, provider=self.name, details={"reason": "TEST_DIRECTIVE"})

@@ -442,7 +442,7 @@ def expire(db: Session, session: KycSession) -> None:
 # engine internals (antispoof features, gateway responses) stay server-side.
 _CHECK_DETAIL_KEYS = {
     "score", "provider", "reason", "attempts", "skipped", "status",
-    "ocr_confidence", "authentic",
+    "ocr_confidence", "authentic", "mode",
 }
 
 

@@ -287,6 +287,91 @@ class InHouseFaceProvider(FaceProvider):
 
         return FaceResult(score=score, provider=self.name, details=details)
 
+    def active_liveness(
+        self,
+        baseline: bytes,
+        final: bytes,
+        steps: list[str],
+        frames: list[tuple[int, bytes]],
+    ) -> FaceResult:
+        """Random head-movement challenge (engines/active_liveness).
+
+        Passed -> strong liveness evidence, whatever the passive model says
+        (kept in the details for audit). Not completed -> the passive verdict
+        on the frontal frame applies, so the person is never worse off than
+        before. A different face between the first and last frontal frames is
+        fraud evidence (FACE_CHANGED).
+        """
+        from app.engines import active_liveness as al
+
+        passive = self.liveness(baseline)
+        if passive.details.get("reason"):
+            return passive  # no usable frontal face: a quality retake
+        engine = _CvEngine.instance()
+        base_img = engine.decode(baseline)
+        base_face, _ = engine.largest_face(base_img, engine.detect_faces(base_img))
+        base_pose = al.pose_from_face(base_face, base_img.shape[1])
+
+        active: dict[str, Any] = {"steps_requested": list(steps), "frames_received": len(frames)}
+        try:
+            final_img = engine.decode(final)
+            final_faces = engine.detect_faces(final_img)
+        except ValueError:
+            final_faces = []
+        if base_pose is None or len(final_faces) == 0:
+            active["incomplete"] = "NO_FINAL_FACE" if base_pose is not None else "NO_LANDMARKS"
+            return FaceResult(
+                score=passive.score,
+                provider=self.name,
+                details={**passive.details, "active_passed": False, "active": active},
+            )
+        final_face, _ = engine.largest_face(final_img, final_faces)
+        self_cosine = engine.cosine(
+            engine.embedding(base_img, base_face), engine.embedding(final_img, final_face)
+        )
+        active["self_cosine"] = round(self_cosine, 4)
+        if self_cosine < settings.active_liveness_min_self_cosine:
+            return FaceResult(
+                score=0.0,
+                provider=self.name,
+                details={**passive.details, "reason": "FACE_CHANGED", "active_passed": False, "active": active},
+            )
+
+        poses_by_step: dict[int, list] = {}
+        unreadable = 0
+        for index, data in frames:
+            try:
+                image = engine.decode(data)
+            except ValueError:
+                unreadable += 1
+                continue
+            faces = engine.detect_faces(image)
+            if len(faces) == 0:
+                continue
+            face, _ = engine.largest_face(image, faces)
+            pose = al.pose_from_face(face, image.shape[1])
+            if pose is not None:
+                poses_by_step.setdefault(index, []).append(pose)
+        verdict = al.evaluate(steps, base_pose, poses_by_step)
+        active.update(
+            {
+                "baseline_pose": base_pose.as_dict(),
+                "unreadable_frames": unreadable,
+                "steps": verdict["steps"],
+            }
+        )
+        if verdict["passed"]:
+            return FaceResult(
+                score=round(0.75 + 0.25 * passive.score, 4),
+                provider=self.name,
+                details={**passive.details, "active_passed": True, "active": active},
+            )
+        return FaceResult(
+            score=passive.score,
+            provider=self.name,
+            details={**passive.details, "active_passed": False, "active": active},
+        )
+
     def match(self, selfie: bytes, document_image: bytes) -> FaceResult:
         engine = _CvEngine.instance()
         selfie_img = engine.decode(selfie)

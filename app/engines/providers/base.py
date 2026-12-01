@@ -47,6 +47,17 @@ class FaceProvider(ABC):
     @abstractmethod
     def match(self, selfie: bytes, document_image: bytes) -> FaceResult: ...
 
+    def active_liveness(
+        self,
+        baseline: bytes,
+        final: bytes,
+        steps: list[str],
+        frames: list[tuple[int, bytes]],
+    ) -> FaceResult:
+        """Random head-movement challenge. Providers without landmark
+        support fall back to passive liveness on the frontal frame."""
+        return self.liveness(baseline)
+
 
 class OtpSender(ABC):
     name = "base"
