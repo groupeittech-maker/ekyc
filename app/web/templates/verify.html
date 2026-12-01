@@ -49,6 +49,20 @@
     .selfie-frame { overflow: hidden; border-radius: 10px; margin-bottom: 12px; }
     .selfie-frame video { margin-bottom: 0; }
     .selfie-frame:has(video[hidden]) { display: none; }
+    /* Cadre document : rectangle PAYSAGE au format de la piece (carte ID-1 /
+       page passeport). Positionne en JS selon le format reel de la video ;
+       la capture est recadree sur ce rectangle. */
+    .doc-frame { position: relative; overflow: hidden; border-radius: 10px; margin-bottom: 12px; cursor: pointer; }
+    .doc-frame video { display: block; margin-bottom: 0; }
+    .doc-frame:has(video[hidden]) { display: none; }
+    .doc-guide { position: absolute; border: 3px solid rgba(255,255,255,.9); border-radius: 12px;
+      box-shadow: 0 0 0 9999px rgba(0,0,0,.38); pointer-events: none; }
+    .tap-hint { position: absolute; left: 0; right: 0; bottom: 10px; text-align: center; color: #fff;
+      font-size: 13px; font-weight: 600; text-shadow: 0 1px 3px rgba(0,0,0,.8); pointer-events: none; }
+    .selfie-frame { cursor: pointer; }
+    .retry-box { margin-bottom: 12px; }
+    .retry-box button { margin-bottom: 0; }
+    .RESTARTED { color: var(--muted); font-weight: 600; }
     img.preview { width: 100%; border-radius: 10px; margin-bottom: 12px; border: 2px solid var(--brand); }
     img.qr { display: block; margin: 10px auto; max-width: 200px; }
     details { margin-bottom: 12px; }
@@ -104,40 +118,55 @@
     <p class="step-desc">Photographiez votre piece d'identite recto (et verso pour les cartes). Bonne lumiere, sans reflets ni doigts.</p>
     <label for="document-type">Type de document</label>
     <select id="document-type"></select>
-    <div class="retry-hint" id="document-retry" hidden>La photo n'etait pas lisible. Recommencez en vous rapprochant, sans reflets.</div>
-    <button class="secondary" id="document-camera">📷 Prendre une photo du document</button>
-    <video id="document-video" hidden playsinline></video>
-    <button id="document-shoot" hidden>Capturer</button>
-    <img class="preview" id="document-preview" hidden alt="Apercu du document" />
-    <details>
-      <summary>Ou choisir une photo de votre galerie</summary>
-      <input type="file" id="document-file" accept="image/*" />
-    </details>
-    <div id="document-verso-block" hidden>
-      <p class="step-desc" style="font-weight:600">Verso du document</p>
-      <img class="preview" id="verso-preview" hidden alt="Apercu du verso" />
-      <label for="document-verso-file">Ou choisir la photo du verso</label>
-      <input type="file" id="document-verso-file" accept="image/*" capture="environment" />
+    <div class="retry-box" id="document-retry-box" hidden>
+      <div class="retry-hint" id="document-retry">La photo n'etait pas lisible. Recommencez en vous rapprochant, sans reflets.</div>
+      <button id="document-restart">🔄 Reprendre</button>
     </div>
-    <div class="tip" id="document-processing" hidden>Analyse du document en cours — cela peut prendre jusqu’à 2 minutes. Inutile de renvoyer la photo.</div>
-    <button id="document-submit">Envoyer le document</button>
+    <div id="document-capture">
+      <button class="secondary" id="document-camera">📷 Prendre une photo du document</button>
+      <div class="doc-frame" id="document-frame">
+        <video id="document-video" hidden playsinline></video>
+        <div class="doc-guide" id="document-guide"></div>
+        <div class="tap-hint">Placez le document dans le cadre et touchez l'image</div>
+      </div>
+      <button id="document-shoot" hidden>Capturer</button>
+      <img class="preview" id="document-preview" hidden alt="Apercu du document" />
+      <details>
+        <summary>Ou choisir une photo de votre galerie</summary>
+        <input type="file" id="document-file" accept="image/*" />
+      </details>
+      <div id="document-verso-block" hidden>
+        <p class="step-desc" style="font-weight:600">Verso du document</p>
+        <img class="preview" id="verso-preview" hidden alt="Apercu du verso" />
+        <label for="document-verso-file">Ou choisir la photo du verso</label>
+        <input type="file" id="document-verso-file" accept="image/*" capture="environment" />
+      </div>
+      <div class="tip" id="document-processing" hidden>Analyse du document en cours — cela peut prendre jusqu’à 2 minutes. Inutile de renvoyer la photo.</div>
+      <button id="document-submit">Envoyer le document</button>
+    </div>
   </section>
 
   <section id="step-selfie" hidden>
     <h2>Selfie et preuve de vie</h2>
     <p class="step-desc">Tenez le telephone a bout de bras et placez tout votre visage dans l'ovale, bien eclaire, sans lunettes de soleil ni couvre-chef.</p>
-    <div class="retry-hint" id="selfie-retry" hidden>La capture n'a pas ete retenue. Recentrez votre visage, dans un endroit eclaire.</div>
-    <button class="secondary" id="selfie-camera">📷 Prendre le selfie</button>
-    <div class="selfie-frame"><video id="selfie-video" hidden playsinline></video></div>
-    <button id="selfie-shoot" hidden>Capturer</button>
-    <img class="preview" id="selfie-preview" hidden alt="Apercu du selfie" />
-    <canvas id="selfie-canvas"></canvas>
-    <details>
-      <summary>Ou choisir une photo de votre galerie</summary>
-      <input type="file" id="selfie-file" accept="image/*" />
-    </details>
-    <div class="tip" id="selfie-processing" hidden>Analyse du selfie en cours, quelques secondes…</div>
-    <button id="selfie-submit">Envoyer le selfie</button>
+    <div class="retry-box" id="selfie-retry-box" hidden>
+      <div class="retry-hint" id="selfie-retry">La capture n'a pas ete retenue. Recentrez votre visage, dans un endroit eclaire.</div>
+      <button id="selfie-restart">🔄 Reprendre</button>
+    </div>
+    <div id="selfie-capture">
+      <button class="secondary" id="selfie-camera">📷 Prendre le selfie</button>
+      <div class="selfie-frame" id="selfie-frame"><video id="selfie-video" hidden playsinline></video>
+        <div class="tap-hint">Touchez l'image pour prendre le selfie</div></div>
+      <button id="selfie-shoot" hidden>Capturer</button>
+      <img class="preview" id="selfie-preview" hidden alt="Apercu du selfie" />
+      <canvas id="selfie-canvas"></canvas>
+      <details>
+        <summary>Ou choisir une photo de votre galerie</summary>
+        <input type="file" id="selfie-file" accept="image/*" />
+      </details>
+      <div class="tip" id="selfie-processing" hidden>Analyse du selfie en cours, quelques secondes…</div>
+      <button id="selfie-submit">Envoyer le selfie</button>
+    </div>
   </section>
 
   <section id="step-otp" hidden>
@@ -234,6 +263,12 @@ let returnUrl = null;
 let capturedSelfie = null;
 let capturedDocument = null;
 let capturedVerso = null;
+// « Reprendre » clique : l'ancien verdict RETRY reste cote serveur jusqu'au
+// prochain envoi, mais il ne doit plus s'afficher — l'utilisateur doit savoir
+// que les messages a l'ecran concernent la NOUVELLE tentative.
+let documentRestarted = false;
+let selfieRestarted = false;
+let lastState = null;
 
 const TERMINAL = {
   VERIFIED: "Votre identite est verifiee. Vous pouvez revenir a l'application.",
@@ -262,6 +297,7 @@ const CHECK_LABELS = {
 const STATUS_LABELS = {
   PASSED: "Valide", FAILED: "Non valide", REVIEW: "En revue",
   RETRY: "A reprendre", PENDING: "En attente", SKIPPED: "Ignore",
+  RESTARTED: "Nouvelle tentative",
 };
 
 // Raison machine -> explication actionnable. Le statut seul (« non valide »)
@@ -319,7 +355,9 @@ function guidanceText(checks, status) {
     return (reasonMessage("FACE_MATCH") || reasonMessage("LIVENESS") || "Le selfie n'a pas ete retenu.")
       + " Reprenez le selfie ci-dessus.";
   }
-  if (doc === "PENDING") return "Analyse du document en cours — quelques secondes.";
+  if (doc === "RESTARTED") return "Nouvelle tentative : photographiez le document dans le cadre, puis envoyez-le.";
+  if (live === "RESTARTED" || match === "RESTARTED") return "Nouvelle tentative : reprenez le selfie, puis envoyez-le.";
+  if (doc === "PENDING") return "Analyse du document en cours — cela peut prendre jusqu'a 2 minutes.";
   if (live === "PENDING" || match === "PENDING") return "Analyse du selfie en cours — quelques secondes.";
   return "Completez les etapes proposees ci-dessus pour terminer la verification.";
 }
@@ -366,8 +404,15 @@ function refreshVisibility(checks, status) {
   // RETRY is not done: the step stays open for a new capture.
   const done = (name) => ["PASSED", "FAILED", "REVIEW", "SKIPPED"].includes(checks[name]);
   const retrying = (name) => checks[name] === "RETRY";
-  $("document-retry").hidden = !retrying("DOCUMENT_VERIFICATION");
-  $("selfie-retry").hidden = !(retrying("LIVENESS") || retrying("FACE_MATCH"));
+  // Tant que « Reprendre » n'est pas clique, seule la boite de reprise est
+  // visible : l'ancienne capture et l'ancien message ne se melangent pas a
+  // la nouvelle tentative.
+  const docRetry = retrying("DOCUMENT_VERIFICATION") && !documentRestarted;
+  const selfieRetry = (retrying("LIVENESS") || retrying("FACE_MATCH")) && !selfieRestarted;
+  $("document-retry-box").hidden = !docRetry;
+  $("document-capture").hidden = docRetry;
+  $("selfie-retry-box").hidden = !selfieRetry;
+  $("selfie-capture").hidden = selfieRetry;
 
   const finalMessage = TERMINAL[status];
   $("final").hidden = !finalMessage;
@@ -403,16 +448,27 @@ function refreshVisibility(checks, status) {
   renderProgress(checks);
 }
 
+function displayedChecks(checks) {
+  const shown = { ...checks };
+  if (documentRestarted && shown.DOCUMENT_VERIFICATION === "RETRY") shown.DOCUMENT_VERIFICATION = "RESTARTED";
+  for (const name of ["LIVENESS", "FACE_MATCH"]) {
+    if (selfieRestarted && shown[name] === "RETRY") shown[name] = "RESTARTED";
+  }
+  return shown;
+}
+
 function update(state) {
+  lastState = state;
   currentReasons = state.reasons || {};
   // Le hint de reprise suit la raison precise quand elle est connue.
   const docWhy = reasonMessage("DOCUMENT_VERIFICATION");
   if (docWhy) $("document-retry").textContent = docWhy;
   const selfieWhy = reasonMessage("FACE_MATCH") || reasonMessage("LIVENESS");
   if (selfieWhy) $("selfie-retry").textContent = selfieWhy;
-  renderChecks(state.checks, state.status);
+  const shown = displayedChecks(state.checks);
+  renderChecks(shown, state.status);
   refreshVisibility(state.checks, state.status);
-  const guide = guidanceText(state.checks, state.status);
+  const guide = guidanceText(shown, state.status);
   $("guidance").hidden = !guide;
   if (guide) $("guidance").textContent = guide;
 }
@@ -486,6 +542,7 @@ function isCardType() {
 function toggleVersoInput() {
   $("document-verso-block").hidden = !isCardType();
   updateCameraLabel();
+  layoutDocumentGuide();
 }
 
 function updateCameraLabel() {
@@ -527,7 +584,9 @@ async function getStream(constraints) {
 async function openCamera(video, facingMode) {
   let stream;
   try {
-    stream = await getStream({ video: { facingMode, width: { ideal: 1280 } }, audio: false });
+    // Document : plus de definition — la capture est ensuite recadree.
+    const width = facingMode === "environment" ? 1920 : 1280;
+    stream = await getStream({ video: { facingMode, width: { ideal: width } }, audio: false });
   } catch (error) {
     if (error.name !== "OverconstrainedError") throw error;
     // Appareil sans camera "user"/"environment" : repli sur la camera par defaut.
@@ -543,12 +602,54 @@ function stopStream(stream) {
   if (stream) stream.getTracks().forEach((track) => track.stop());
 }
 
-function captureFrame(video) {
+function captureFrame(video, crop) {
   const canvas = document.createElement("canvas");
-  canvas.width = video.videoWidth;
-  canvas.height = video.videoHeight;
-  canvas.getContext("2d").drawImage(video, 0, 0);
+  const r = crop || { x: 0, y: 0, w: video.videoWidth, h: video.videoHeight };
+  canvas.width = Math.round(r.w);
+  canvas.height = Math.round(r.h);
+  canvas.getContext("2d").drawImage(video, r.x, r.y, r.w, r.h, 0, 0, canvas.width, canvas.height);
   return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+}
+
+// Format du document : carte ID-1 (85,6 x 54 mm) ou page passeport (125 x 88).
+function documentRatio() {
+  return isCardType() ? 85.6 / 54 : 125 / 88;
+}
+
+// Rectangle PAYSAGE dans le repere de la video (pixels source) : 90 % de la
+// largeur, borne a 80 % de la hauteur si la video est elle-meme paysage.
+function documentGuideRect(video) {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) return null;
+  const ratio = documentRatio();
+  let w = vw * 0.9, h = w / ratio;
+  if (h > vh * 0.8) { h = vh * 0.8; w = h * ratio; }
+  return { x: (vw - w) / 2, y: (vh - h) / 2, w, h };
+}
+
+function layoutDocumentGuide() {
+  const video = $("document-video");
+  const rect = documentGuideRect(video);
+  const guide = $("document-guide");
+  if (!rect) return;
+  guide.style.left = `${(rect.x / video.videoWidth) * 100}%`;
+  guide.style.top = `${(rect.y / video.videoHeight) * 100}%`;
+  guide.style.width = `${(rect.w / video.videoWidth) * 100}%`;
+  guide.style.height = `${(rect.h / video.videoHeight) * 100}%`;
+}
+
+// Capture recadree sur le cadre, avec une marge de 8 % : le document remplit
+// l'image envoyee sans couper un bord mal aligne.
+function documentCrop(video) {
+  const rect = documentGuideRect(video);
+  if (!rect) return null;
+  const mx = rect.w * 0.08, my = rect.h * 0.08;
+  const x = Math.max(0, rect.x - mx), y = Math.max(0, rect.y - my);
+  return {
+    x, y,
+    w: Math.min(video.videoWidth - x, rect.w + 2 * mx),
+    h: Math.min(video.videoHeight - y, rect.h + 2 * my),
+  };
 }
 
 let selfieStream = null;
@@ -571,6 +672,7 @@ bind("selfie-camera", async () => {
 });
 
 bind("selfie-shoot", async () => {
+  if (!selfieStream || $("selfie-video").hidden) return null;
   capturedSelfie = await captureFrame($("selfie-video"));
   stopStream(selfieStream);
   selfieStream = null;
@@ -600,7 +702,9 @@ bind("document-camera", async () => {
 bind("document-shoot", async () => {
   // Flux sequentiel pour les cartes : le bouton camera capture le prochain
   // cote manquant (recto puis verso), ou recommence au recto si tout est pris.
-  const frame = await captureFrame($("document-video"));
+  const video = $("document-video");
+  if (!documentStream || video.hidden) return null;
+  const frame = await captureFrame(video, documentCrop(video));
   stopStream(documentStream);
   documentStream = null;
   $("document-video").hidden = true;
@@ -624,6 +728,47 @@ bind("document-shoot", async () => {
   showError("");
 });
 // ---------------------------------------------------------------------------
+
+// Toucher l'image capture directement — plus besoin de chercher « Capturer ».
+$("document-frame").addEventListener("click", () => $("document-shoot").click());
+$("selfie-frame").addEventListener("click", () => $("selfie-shoot").click());
+$("document-video").addEventListener("loadedmetadata", layoutDocumentGuide);
+window.addEventListener("resize", layoutDocumentGuide);
+
+function resetDocumentStep() {
+  stopStream(documentStream);
+  documentStream = null;
+  capturedDocument = null;
+  capturedVerso = null;
+  for (const id of ["document-preview", "verso-preview", "document-video", "document-shoot"]) $(id).hidden = true;
+  $("document-file").value = "";
+  $("document-verso-file").value = "";
+  updateCameraLabel();
+}
+
+function resetSelfieStep() {
+  stopStream(selfieStream);
+  selfieStream = null;
+  capturedSelfie = null;
+  for (const id of ["selfie-preview", "selfie-video", "selfie-shoot"]) $(id).hidden = true;
+  $("selfie-file").value = "";
+}
+
+bind("document-restart", async () => {
+  resetDocumentStep();
+  documentRestarted = true;
+  if (lastState) update(lastState);
+  $("step-document").scrollIntoView({ behavior: "smooth", block: "start" });
+  return null;
+});
+
+bind("selfie-restart", async () => {
+  resetSelfieStep();
+  selfieRestarted = true;
+  if (lastState) update(lastState);
+  $("step-selfie").scrollIntoView({ behavior: "smooth", block: "start" });
+  return null;
+});
 
 bind("consent-submit", async () => {
   if (!$("consent-check").checked) throw new Error("Merci de confirmer votre consentement pour continuer");
@@ -653,6 +798,7 @@ bind("document-submit", async () => {
   else if (verso.files.length) form.append("file_verso", verso.files[0]);
   stopStream(documentStream);
   documentStream = null;
+  documentRestarted = false;
   let result;
   try {
     result = await call("/document", { method: "POST", body: form });
@@ -676,6 +822,7 @@ bind("selfie-submit", async () => {
   form.append("file", capturedSelfie || input.files[0], "selfie.jpg");
   stopStream(selfieStream);
   selfieStream = null;
+  selfieRestarted = false;
   const result = await call("/selfie", { method: "POST", body: form });
   watchChecks(["LIVENESS", "FACE_MATCH"]);
   return result;
