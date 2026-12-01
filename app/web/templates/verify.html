@@ -59,6 +59,13 @@
       box-shadow: 0 0 0 9999px rgba(0,0,0,.38); pointer-events: none; }
     .tap-hint { position: absolute; left: 0; right: 0; bottom: 10px; text-align: center; color: #fff;
       font-size: 13px; font-weight: 600; text-shadow: 0 1px 3px rgba(0,0,0,.8); pointer-events: none; }
+    .active-guide { position: absolute; left: 8%; right: 8%; top: 12%; text-align: center; pointer-events: none; z-index: 2; }
+    .active-guide .ag-step { background: rgba(0,0,0,.72); color: #fff; border-radius: 12px; padding: 12px 14px;
+      font-size: 19px; font-weight: 700; line-height: 1.35; }
+    .active-guide .ag-status { margin-top: 8px; font-size: 15px; font-weight: 700; color: #fff;
+      text-shadow: 0 1px 3px rgba(0,0,0,.9); min-height: 20px; }
+    .active-guide .ag-status.ok { color: #7ee2a8; }
+    .active-guide[hidden] { display: none; }
     .selfie-frame { cursor: pointer; }
     .retry-box { margin-bottom: 12px; }
     .retry-box button { margin-bottom: 0; }
@@ -156,6 +163,7 @@
     <div id="selfie-capture">
       <button class="secondary" id="selfie-camera">📷 Prendre le selfie</button>
       <div class="selfie-frame" id="selfie-frame"><video id="selfie-video" hidden playsinline></video>
+        <div class="active-guide" id="active-guide" hidden><div class="ag-step" id="ag-step"></div><div class="ag-status" id="ag-status"></div></div>
         <div class="tap-hint">Touchez l'image pour prendre le selfie</div></div>
       <button id="selfie-shoot" hidden>Capturer</button>
       <img class="preview" id="selfie-preview" hidden alt="Apercu du selfie" />
@@ -658,10 +666,10 @@ let activeChallenge = null; // { id, steps } — defi tire cote serveur
 let activeCapture = null; // { baseline, final, frames: [{step, blob}] }
 
 const STEP_TEXT = {
-  TURN: "Tournez doucement la tete (gauche ou droite)",
-  UP: "Levez le menton",
-  DOWN: "Baissez le menton",
-  CLOSER: "Rapprochez le telephone de votre visage",
+  TURN: "Tournez franchement la tete vers la gauche ou la droite",
+  UP: "Levez franchement le menton vers le haut",
+  DOWN: "Baissez franchement le menton vers la poitrine",
+  CLOSER: "Rapprochez franchement le telephone de votre visage",
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -681,28 +689,78 @@ function captureSmallFrame(video) {
   return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.7));
 }
 
-// Defi actif : photo de face initiale, puis ~2,4 s de captures par etape,
-// puis une derniere photo de face. Le serveur verifie que chaque mouvement
-// a eu lieu dans son propre groupe d'images, dans l'ordre tire.
+// Defi actif : photo de face initiale, puis une etape par mouvement avec
+// consigne en grand, temps de lecture puis ~3,2 s de captures, et une
+// derniere photo de face. Le serveur verifie que chaque mouvement a eu lieu
+// dans son propre groupe d'images, dans l'ordre tire. La detection de
+// mouvement locale ne sert qu'au retour visuel — la preuve reste cote serveur.
+function activeGuideShow(text) {
+  $("ag-step").textContent = text;
+  $("ag-status").textContent = "";
+  $("ag-status").classList.remove("ok");
+  $("active-guide").hidden = false;
+}
+function activeGuideStatus(text, ok) {
+  $("ag-status").textContent = text;
+  $("ag-status").classList.toggle("ok", !!ok);
+}
+function activeGuideHide() {
+  $("active-guide").hidden = true;
+}
+
+// Difference moyenne entre deux petites images successives : au-dela de ~4,
+// quelque chose bouge vraiment (le bruit de camera fixe reste sous 2-3).
+function motionSampler(video) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64; canvas.height = 48;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  let prev = null;
+  return () => {
+    ctx.drawImage(video, 0, 0, 64, 48);
+    const data = ctx.getImageData(0, 0, 64, 48).data;
+    if (!prev) { prev = data; return 0; }
+    let sum = 0, n = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      sum += Math.abs((data[i] + data[i + 1] + data[i + 2]) - (prev[i] + prev[i + 1] + prev[i + 2])) / 3;
+      n++;
+    }
+    prev = data;
+    return sum / n;
+  };
+}
+
 async function runActiveSelfie(challenge) {
   const video = $("selfie-video");
   activeChallenge = { id: challenge.challenge_id, steps: challenge.steps };
   activeCapture = { baseline: null, final: null, frames: [] };
-  setSelfieGuide("Restez immobile, on capture votre visage de face…");
-  await sleep(1200);
+  activeGuideShow("Restez immobile, on capture votre visage de face…");
+  await sleep(1400);
   activeCapture.baseline = await captureFrame(video);
   for (let i = 0; i < challenge.steps.length; i++) {
-    setSelfieGuide(`Etape ${i + 1}/${challenge.steps.length} — ${STEP_TEXT[challenge.steps[i]] || challenge.steps[i]}`);
-    await sleep(800);
-    const end = Date.now() + 2400;
+    activeGuideShow(`Etape ${i + 1}/${challenge.steps.length} — ${STEP_TEXT[challenge.steps[i]] || challenge.steps[i]}`);
+    // Temps de lecture avant que la capture ne commence : sans lui, la
+    // fenetre est terminee avant que l'utilisateur ait compris la consigne.
+    await sleep(1500);
+    const sample = motionSampler(video);
+    let detected = false;
+    const end = Date.now() + 3200;
     while (Date.now() < end) {
       activeCapture.frames.push({ step: i, blob: await captureSmallFrame(video) });
+      if (!detected && sample() >= 4) {
+        detected = true;
+        activeGuideStatus("✓ Mouvement detecte — continuez", true);
+      }
       await sleep(300);
     }
+    if (!detected) {
+      activeGuideStatus("Aucun mouvement vu — il sera peut-etre demande de reprendre", false);
+      await sleep(900);
+    }
   }
-  setSelfieGuide("Revenez face a la camera…");
-  await sleep(900);
+  activeGuideShow("Revenez face a la camera…");
+  await sleep(1000);
   activeCapture.final = await captureFrame(video);
+  activeGuideHide();
 }
 
 bind("selfie-camera", async () => {
@@ -733,6 +791,7 @@ bind("selfie-camera", async () => {
       selfieStream = null;
       activeChallenge = null;
       activeCapture = null;
+      activeGuideHide();
       setSelfieGuide("Touchez l'image pour prendre le selfie");
       throw error;
     }
