@@ -128,3 +128,23 @@ def test_mrz_lang_config_uses_provisioned_model(tmp_path, monkeypatch) -> None:
     cfg = inhouse._mrz_lang_config()
     assert cfg.startswith("-l mrz ")
     assert str(tmp_path) in cfg
+
+
+def test_consensus_document_number_recovers_repeated_token() -> None:
+    from app.engines.identity import _consensus_document_number
+
+    # NIU-style number printed twice on the card, second read with an O/0 slip.
+    text = "REPUBLIQUE M061234567890L ne en ... M06123456789OL"
+    assert _consensus_document_number(text) in {"M061234567890L", "M06123456789OL"}
+
+
+def test_consensus_document_number_ignores_single_read() -> None:
+    from app.engines.identity import _consensus_document_number
+
+    assert _consensus_document_number("REPUBLIQUE M061234567890L ne en") is None
+
+
+def test_consensus_document_number_rejects_short_tokens() -> None:
+    from app.engines.identity import _consensus_document_number
+
+    assert _consensus_document_number("123456 123456 123456") is None

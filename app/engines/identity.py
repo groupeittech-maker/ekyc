@@ -64,6 +64,45 @@ def document_attempts(db: Session, session_id: str) -> int:
     )
 
 
+_VIZ_NUM_RE = None  # compiled lazily
+_OCR_DIGIT_MAP = str.maketrans(
+    {"O": "0", "o": "0", "Q": "0", "I": "1", "i": "1", "l": "1", "L": "1",
+     "S": "5", "s": "5", "B": "8", "Z": "2", "z": "2", "G": "6", "T": "7"}
+)
+
+
+def _consensus_document_number(raw_text: str) -> str | None:
+    """Recover a printed document number by OCR consensus (no-MRZ documents).
+
+    Cards without a machine-readable zone (e.g. NIU) still print their number
+    several times on the card. A long digit-dominant token seen at least twice
+    across the page — after normalising the usual OCR letter/digit confusions —
+    is almost certainly that number. Reported raw form is the most frequent
+    OCR rendering; the normalised key only serves to collapse misreads.
+    """
+    import re
+    from collections import Counter, defaultdict
+
+    global _VIZ_NUM_RE
+    if _VIZ_NUM_RE is None:
+        _VIZ_NUM_RE = re.compile(r"[A-Za-z0-9]{11,16}")
+
+    counts: Counter[str] = Counter()
+    raw_forms: dict[str, Counter[str]] = defaultdict(Counter)
+    for token in _VIZ_NUM_RE.findall(raw_text):
+        norm = token.upper().translate(_OCR_DIGIT_MAP)
+        if sum(ch.isdigit() for ch in norm) < 10:
+            continue
+        counts[norm] += 1
+        raw_forms[norm][token] += 1
+    if not counts:
+        return None
+    best_norm, hits = counts.most_common(1)[0]
+    if hits < 2:
+        return None
+    return raw_forms[best_norm].most_common(1)[0][0]
+
+
 def _extract(images: list[bytes], provider, document_type: str) -> OcrResult:
     """OCR each side (recto then verso); the MRZ of a TD1 card is on the back."""
     best = OcrResult(fields={}, provider=getattr(provider, "name", "unknown"))
@@ -80,6 +119,15 @@ def _extract(images: list[bytes], provider, document_type: str) -> OcrResult:
             side_index = index
     best.raw_text = "\n".join(t for t in raw_texts if t)
     best.fields["mrz_side"] = side_index  # -1 = no MRZ found on any side
+    if side_index < 0:
+        # No MRZ anywhere (NIU, failed capture): try to recover the printed
+        # document number by consensus across both sides. Moderate confidence —
+        # corroborated but not checksum-proven.
+        number = _consensus_document_number(best.raw_text)
+        if number:
+            best.fields["document_number"] = number
+            best.fields["number_source"] = "viz_consensus"
+            best.confidence = max(best.confidence, 0.5)
     return best
 
 
