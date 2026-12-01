@@ -117,12 +117,14 @@ def _extract(images: list[bytes], provider, document_type: str) -> OcrResult:
         if (
             str(document_type) == str(DocumentType.NIU)
             and result.fields
-            and float(result.fields.get("checks_score") or 0.0) == 0.0
             and not result.fields.get("checks_passed")
         ):
             # A NIU card carries no MRZ: a « MRZ » parsed from its printed text
-            # where not one check digit validates is OCR noise, not a forgery
-            # signal — drop it so the no-MRZ path (signals + consensus) applies.
+            # is OCR noise unless every check digit validates strictly. A
+            # partial score is no evidence either — single-error correction
+            # « fixes » one random check by chance (seen in production: 1/4
+            # corrected, score 0.175). Drop it so the no-MRZ path (signals +
+            # consensus) applies.
             result = OcrResult(
                 fields={}, provider=result.provider, raw_text=result.raw_text
             )

@@ -194,3 +194,21 @@ def test_passport_zero_check_mrz_is_kept() -> None:
     ocr = _extract([b"r"], _FakeProvider([bad]), "PASSPORT")
     assert ocr.fields["mrz_side"] == 0
     assert ocr.fields["mrz_format"] == "TD3"
+
+
+def test_niu_partially_corrected_noise_mrz_is_discarded() -> None:
+    """Production case: noise « TD3 » on a NIU card with one check digit
+    corrected by chance (score 0.175) must still be dropped."""
+    from app.engines.identity import _extract
+    from app.engines.providers.base import OcrResult
+
+    noise = OcrResult(
+        fields={"mrz_format": "TD3", "checks_score": 0.175, "checks_passed": False},
+        raw_text="",
+        confidence=0.4,
+        provider="fake",
+    )
+    verso = OcrResult(fields={}, raw_text="", provider="fake")
+    ocr = _extract([b"r", b"v"], _FakeProvider([noise, verso]), "NIU")
+    assert ocr.fields["mrz_side"] == -1
+    assert "mrz_format" not in ocr.fields
