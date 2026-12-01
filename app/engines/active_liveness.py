@@ -86,7 +86,7 @@ def _step_threshold(step: str) -> float:
     return {
         "TURN": settings.active_liveness_turn_min,
         "UP": settings.active_liveness_pitch_min,
-        "DOWN": settings.active_liveness_pitch_min,
+        "DOWN": settings.active_liveness_pitch_down_min,
         "CLOSER": settings.active_liveness_closer_min,
     }[step]
 

@@ -72,6 +72,17 @@ def test_each_step_fails_when_face_stays_still(step) -> None:
     assert not verdict["passed"]
 
 
+def test_down_threshold_is_lower_than_up() -> None:
+    """Baseline is captured phone-in-hand, chin already down: little downward
+    range remains, so DOWN passes on a smaller shift than UP — yet still
+    requires a real movement."""
+    assert al._step_threshold("DOWN") < al._step_threshold("UP")
+    slight = al.pose_from_face(_face(nose_dy=0.5 + al._step_threshold("DOWN") + 0.005), IMG_W)
+    assert al.evaluate(["DOWN"], BASE, {0: [slight]})["passed"]
+    still = al.pose_from_face(_face(nose_dy=0.5 + al._step_threshold("DOWN") - 0.02), IMG_W)
+    assert not al.evaluate(["DOWN"], BASE, {0: [still]})["passed"]
+
+
 def test_steps_are_mirror_invariant() -> None:
     """Front cameras may mirror frames: no step may depend on left/right."""
     base_m = al.pose_from_face(_face(mirror=True), IMG_W)

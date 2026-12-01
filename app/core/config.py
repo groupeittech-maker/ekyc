@@ -130,6 +130,9 @@ class Settings(BaseSettings):
     # measured values are stored with each result for recalibration.
     active_liveness_turn_min: float = 0.22  # |yaw| shift, in inter-eye distances
     active_liveness_pitch_min: float = 0.10  # nose depth shift between eyes and mouth
+    # DOWN is deliberately easier than UP: the baseline pose is captured phone-in-hand,
+    # chin already tilted toward the screen, so little downward range remains.
+    active_liveness_pitch_down_min: float = 0.05
     active_liveness_closer_min: float = 0.18  # face width growth (+18 %)
     # Same person from the first to the last frontal frame (SFace cosine):
     # a face swapped mid-challenge is fraud evidence.
