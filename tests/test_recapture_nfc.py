@@ -559,3 +559,50 @@ def test_return_url_rejects_non_http() -> None:
 
     with pytest.raises(ValidationError):
         SessionCreateRequest(flow="TRAVEL_INSURANCE", return_url="javascript:alert(1)")
+
+
+def test_recapture_shows_processing_and_blocks_duplicate_upload(
+    client: TestClient, tenant_token: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Après un RETRY, le nouvel envoi repasse le contrôle en PENDING (l'écran
+    affiche « analyse en cours » au lieu de « A reprendre ») et un second envoi
+    pendant l'analyse est refusé au lieu d'empiler un doublon orphelin."""
+    session = create_session(client, tenant_token)
+    headers = session_headers(session["verification_url"])
+    base = f"/v1/verification/{session['session_id']}"
+    give_consent(client, headers, base)
+
+    first = client.post(
+        f"{base}/document",
+        headers=headers,
+        files={"file": ("passport.txt", b"DOC_FAIL unreadable", "text/plain")},
+        data={"document_type": "PASSPORT"},
+    )
+    assert first.json()["checks"]["DOCUMENT_VERIFICATION"] == "RETRY"
+
+    # Worker lent : la tâche n'est pas encore exécutée.
+    import app.api.v1.verification as verification_api
+
+    class _Deferred:
+        @staticmethod
+        def delay(document_id: str) -> None:
+            return None
+
+    monkeypatch.setattr(verification_api, "process_document", _Deferred)
+    second = client.post(
+        f"{base}/document",
+        headers=headers,
+        files={"file": ("passport.txt", PASSPORT_MRZ.encode(), "text/plain")},
+        data={"document_type": "PASSPORT"},
+    )
+    assert second.status_code == 202, second.text
+    assert second.json()["checks"]["DOCUMENT_VERIFICATION"] == "PENDING"
+
+    third = client.post(
+        f"{base}/document",
+        headers=headers,
+        files={"file": ("passport.txt", PASSPORT_MRZ.encode(), "text/plain")},
+        data={"document_type": "PASSPORT"},
+    )
+    assert third.status_code == 409
+    assert third.json()["detail"] == "DOCUMENT_PROCESSING"

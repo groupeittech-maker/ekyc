@@ -24,6 +24,7 @@ from app.core.security import hash_secret, verify_secret
 from datetime import timedelta
 
 from app.db.base import utcnow
+from sqlalchemy import select
 from app.engines import otp as otp_engine
 from app.engines import passport_pki
 from app.engines.audit import record_event
@@ -50,6 +51,8 @@ from app.schemas import (
 from app.services import kyc
 from app.services.archive import store_artifact
 from app.workers.tasks import process_document, process_selfie
+
+_DOCUMENT_IN_FLIGHT_WINDOW = timedelta(minutes=10)
 
 router = APIRouter(prefix="/verification/{session_id}", tags=["verification"])
 
@@ -205,6 +208,18 @@ async def upload_document(
     the back while the face-match portrait stays on the front)."""
     require_open(session)
     _require_consent(session)
+    # One analysis at a time: OCR can take minutes on the worker. A second
+    # upload while the first is still being read would only queue a duplicate
+    # (dropped as ALREADY_APPLIED, leaving an orphan PENDING document).
+    in_flight = db.scalars(
+        select(Document.id).where(
+            Document.session_id == session.id,
+            Document.processed_at.is_(None),
+            Document.created_at > utcnow() - _DOCUMENT_IN_FLIGHT_WINDOW,
+        )
+    ).first()
+    if in_flight is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "DOCUMENT_PROCESSING")
     policy = kyc.policy_of(session)
     if document_type not in policy.accepted_documents:
         raise HTTPException(
@@ -268,6 +283,11 @@ async def upload_document(
         document_hash=artifact.sha256,
     )
     document_id = document.id
+    # A recapture after RETRY is « being analysed » again: without this the
+    # check kept showing « A reprendre » (and the previous reason) for the
+    # whole OCR run, inviting the user to send the same photo again.
+    if str(session.checks.get(str(Step.DOCUMENT_VERIFICATION))) == str(CheckStatus.RETRY):
+        kyc.set_check(db, session, Step.DOCUMENT_VERIFICATION, CheckStatus.PENDING)
     db.commit()
 
     process_document.delay(document_id)

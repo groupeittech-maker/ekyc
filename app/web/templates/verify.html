@@ -119,7 +119,7 @@
       <label for="document-verso-file">Ou choisir la photo du verso</label>
       <input type="file" id="document-verso-file" accept="image/*" capture="environment" />
     </div>
-    <div class="tip" id="document-processing" hidden>Analyse du document en cours, quelques secondes…</div>
+    <div class="tip" id="document-processing" hidden>Analyse du document en cours — cela peut prendre jusqu’à 2 minutes. Inutile de renvoyer la photo.</div>
     <button id="document-submit">Envoyer le document</button>
   </section>
 
@@ -424,7 +424,7 @@ let pollTimer = null;
 
 function watchChecks(names) {
   if (pollTimer) clearInterval(pollTimer);
-  const deadline = Date.now() + 120000;
+  const deadline = Date.now() + 300000;
   pollTimer = setInterval(async () => {
     try {
       const state = await call("/status");
@@ -653,7 +653,18 @@ bind("document-submit", async () => {
   else if (verso.files.length) form.append("file_verso", verso.files[0]);
   stopStream(documentStream);
   documentStream = null;
-  const result = await call("/document", { method: "POST", body: form });
+  let result;
+  try {
+    result = await call("/document", { method: "POST", body: form });
+  } catch (err) {
+    // Un envoi precedent est encore en cours d'analyse : on suit celui-la
+    // au lieu d'empiler un doublon.
+    if (err.message === "DOCUMENT_PROCESSING") {
+      watchChecks(["DOCUMENT_VERIFICATION"]);
+      throw new Error("Analyse du document deja en cours, patientez quelques instants.");
+    }
+    throw err;
+  }
   watchChecks(["DOCUMENT_VERIFICATION"]);
   return result;
 });

@@ -24,7 +24,7 @@ from app.engines import audit
 from app.engines.providers import get_ocr_provider
 from app.engines.providers.base import OcrResult
 from app.models.document import Artifact, Document
-from app.models.enums import ArtifactKind, AuditEventType, CheckStatus, Step
+from app.models.enums import ArtifactKind, AuditEventType, CheckStatus, DocumentType, Step
 from app.models.session import KycSession
 from app.services import kyc
 from app.services.archive import read_artifact
@@ -114,6 +114,18 @@ def _extract(images: list[bytes], provider, document_type: str) -> OcrResult:
         except Exception:
             result = OcrResult(fields={}, provider=getattr(provider, "name", "unknown"))
         raw_texts.append(result.raw_text or "")
+        if (
+            str(document_type) == str(DocumentType.NIU)
+            and result.fields
+            and float(result.fields.get("checks_score") or 0.0) == 0.0
+            and not result.fields.get("checks_passed")
+        ):
+            # A NIU card carries no MRZ: a « MRZ » parsed from its printed text
+            # where not one check digit validates is OCR noise, not a forgery
+            # signal — drop it so the no-MRZ path (signals + consensus) applies.
+            result = OcrResult(
+                fields={}, provider=result.provider, raw_text=result.raw_text
+            )
         if result.fields and (side_index < 0 or result.confidence > best.confidence):
             best = result
             side_index = index
@@ -304,7 +316,14 @@ def document_image(db: Session, session_id: str) -> tuple[Artifact, bytes] | Non
     document = db.scalars(
         select(Document)
         .where(Document.session_id == session_id)
-        .order_by(Document.created_at.desc())
+        .order_by(
+            # Decided documents first: an unprocessed re-upload must not
+            # replace the portrait of the document that actually passed.
+            Document.status.in_(
+                [str(CheckStatus.PASSED), str(CheckStatus.REVIEW)]
+            ).desc(),
+            Document.created_at.desc(),
+        )
     ).first()
     if document is None:
         return None

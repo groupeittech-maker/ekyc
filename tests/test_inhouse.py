@@ -148,3 +148,49 @@ def test_consensus_document_number_rejects_short_tokens() -> None:
     from app.engines.identity import _consensus_document_number
 
     assert _consensus_document_number("123456 123456 123456") is None
+
+
+class _FakeProvider:
+    name = "fake"
+
+    def __init__(self, results):
+        self._results = list(results)
+
+    def extract(self, image, document_type):
+        return self._results.pop(0)
+
+
+def test_niu_noise_mrz_is_discarded_for_consensus_path() -> None:
+    """A « MRZ » parsed from a NIU card with zero valid check digits is OCR
+    noise: it must not make the document look forged (AUTHENTICITY_LOW)."""
+    from app.engines.identity import _extract
+    from app.engines.providers.base import OcrResult
+
+    noise = OcrResult(
+        fields={"mrz_format": "TD3", "checks_score": 0.0, "checks_passed": False},
+        raw_text="M061234567890L ... M061234567890L",
+        confidence=0.4,
+        provider="fake",
+    )
+    verso = OcrResult(fields={}, raw_text="", provider="fake")
+    ocr = _extract([b"r", b"v"], _FakeProvider([noise, verso]), "NIU")
+    assert ocr.fields["mrz_side"] == -1
+    assert "mrz_format" not in ocr.fields
+    assert ocr.fields.get("number_source") == "viz_consensus"
+
+
+def test_passport_zero_check_mrz_is_kept() -> None:
+    """For a document that DOES carry an MRZ, a zero-check read stays a
+    signal (recapture requested) — the NIU exemption must not leak."""
+    from app.engines.identity import _extract
+    from app.engines.providers.base import OcrResult
+
+    bad = OcrResult(
+        fields={"mrz_format": "TD3", "checks_score": 0.0, "checks_passed": False},
+        raw_text="",
+        confidence=0.4,
+        provider="fake",
+    )
+    ocr = _extract([b"r"], _FakeProvider([bad]), "PASSPORT")
+    assert ocr.fields["mrz_side"] == 0
+    assert ocr.fields["mrz_format"] == "TD3"
